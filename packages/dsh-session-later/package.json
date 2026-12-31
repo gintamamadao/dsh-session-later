@@ -62,7 +62,7 @@
   },
   "scripts": {
     "build": "node ../../scripts/build-package.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "node ../../scripts/build-package.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node ../../scripts/build-package.mjs && vitest run",
     "test:watch": "node ../../scripts/build-package.mjs && vitest",
     "test:coverage": "node ../../scripts/build-package.mjs && vitest run --coverage",
