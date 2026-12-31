@@ -28,7 +28,7 @@ async function loadBundle() {
   return { exports, required, factoryId: captured.id }
 }
 
-function createHarness(initialItems: Array<{ sessionId: string; markedAt: number }>, options: { archived?: string[]; pinned?: string[]; pinDisabled?: boolean; neverAttachRemote?: boolean; pinBlockerFails?: boolean; workspaceUnreadable?: boolean } = {}) {
+function createHarness(initialItems: Array<{ sessionId: string; markedAt: number; tags?: string[] }>, options: { archived?: string[]; pinned?: string[]; pinDisabled?: boolean; neverAttachRemote?: boolean; pinBlockerFails?: boolean; workspaceUnreadable?: boolean } = {}) {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   let hostState: any = { version: 1, items: initialItems, ...(options.pinDisabled ? { pinDisabled: true } : {}) }
   const calls: string[] = []
@@ -45,6 +45,21 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       calls.push(`setPinDisabled:${disabled}`)
       const { pinDisabled: _ignored, ...rest } = hostState
       hostState = disabled ? { ...rest, pinDisabled: true } : rest
+      return { ok: true, value: structuredClone(hostState) }
+    },
+    async setTags(sessionId: string, tags: string[]) {
+      calls.push(`setTags:${sessionId}:${tags.join(',')}`)
+      if (!hostState.items.some((item: any) => item.sessionId === sessionId)) {
+        return { ok: false, error: { message: '该会话未标记为稍后，无法编辑标签' } }
+      }
+      hostState = {
+        ...hostState,
+        items: hostState.items.map((item: any) => {
+          if (item.sessionId !== sessionId) return item
+          const { tags: _old, ...rest } = item
+          return tags.length > 0 ? { ...rest, tags: [...tags] } : rest
+        }),
+      }
       return { ok: true, value: structuredClone(hostState) }
     },
   }
@@ -199,6 +214,31 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
   }
 }
 
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+  setter.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => { setInputValue(input, value) })
+}
+
+async function pressKey(target: HTMLElement, init: KeyboardEventInit): Promise<void> {
+  await act(async () => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  })
+}
+
+async function clickElement(target: Element): Promise<void> {
+  await act(async () => {
+    ;(target as HTMLElement).click()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
+}
+
 describe('built Client bundle against a DSH-shaped context', () => {
   it('mounts, registers every surface, marks through the session menu, renders the panel, then cleans up', async () => {
     const { exports, required } = await loadBundle()
@@ -210,7 +250,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
 
     expect(harness.mounted?.package).toBe('dsh-session-later')
     expect(harness.mounted?.descriptors.map((descriptor: any) => descriptor.id)).toEqual([
-      'sessionLater/getState', 'sessionLater/setLater', 'sessionLater/setPinDisabled',
+      'sessionLater/getState', 'sessionLater/setLater', 'sessionLater/setPinDisabled', 'sessionLater/setTags',
     ])
     expect(harness.calls).toEqual(['getState'])
     expect([...harness.slots.keys()].sort()).toEqual([
@@ -592,4 +632,179 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(harness.slots.get('sidebar.panellist|session-later')!.options.label()).toBe('稍后')
     await harness.disposeAll()
   })
+
+  it('adds, normalizes, limits and removes tags inline without opening the session', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([
+      { sessionId: 's1', markedAt: 300, tags: ['工作'] },
+      { sessionId: 's2', markedAt: 200 },
+    ])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    expect(container.querySelectorAll('.dsl-row')).toHaveLength(2)
+    expect(container.querySelector('.dsl-row-tags')!.textContent).toContain('#工作')
+    expect(container.querySelectorAll('.dsl-tag-filter')).toHaveLength(1)
+    expect(container.querySelector('.dsl-tag-filter')!.textContent).toContain('#工作')
+    expect(container.querySelector('.dsl-tag-filter')!.textContent).toContain('1')
+
+    const findTagButton = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('.dsl-tag-btn'))
+      .find((button) => button.getAttribute('aria-label') === label)!
+    const s2Button = findTagButton('编辑标签：另一个会话')
+    await clickElement(s2Button)
+    expect(harness.ctx.uiWorkspace.openSession).not.toHaveBeenCalled()
+    expect(container.querySelector('.dsl-tag-editor')).toBeTruthy()
+    expect(s2Button.getAttribute('aria-expanded')).toBe('true')
+
+    let input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    await typeInto(input, 'x'.repeat(25))
+    await pressKey(input, { key: 'Enter' })
+    expect(container.querySelector('.dsl-tag-error')!.textContent).toContain('1–24 个字符')
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toBeUndefined()
+
+    await typeInto(input, '  #工作  ')
+    await pressKey(input, { key: 'Enter' })
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['工作'])
+    expect(harness.calls).toContain('setTags:s2:工作')
+    expect(container.querySelectorAll('.dsl-tag-error')).toHaveLength(0)
+
+    input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    await typeInto(input, 'work')
+    await pressKey(input, { key: 'Enter' })
+    const callsAfterWork = harness.calls.filter((call) => call.startsWith('setTags:s2:')).length
+    // Case-insensitive duplicate is ignored without another write.
+    await typeInto(input, 'WORK')
+    await pressKey(input, { key: 'Enter' })
+    expect(harness.calls.filter((call) => call.startsWith('setTags:s2:')).length).toBe(callsAfterWork)
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['工作', 'work'])
+
+    // A comma-separated paste commits each tag in one call.
+    input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    await typeInto(input, '个人,  项目 ')
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['工作', 'work', '个人', '项目'])
+
+    // Adding past the limit keeps the accepted tags and explains the limit.
+    input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    await typeInto(input, 'x,y')
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['工作', 'work', '个人', '项目', 'x'])
+    expect(container.querySelector('.dsl-tag-error')!.textContent).toBe('每个会话最多 5 个标签')
+    input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    expect(input.disabled).toBe(true)
+    expect(input.placeholder).toBe('最多 5 个标签')
+
+    // Removing a tag chip frees a slot again.
+    const removeWork = Array.from(container.querySelectorAll<HTMLButtonElement>('.dsl-tag-remove'))
+      .find((button) => button.getAttribute('aria-label') === '移除标签：work')!
+    await clickElement(removeWork)
+    expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['工作', '个人', '项目', 'x'])
+    input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    expect(input.disabled).toBe(false)
+
+    // Escape closes the editor and returns focus to the row's tag button.
+    await pressKey(input, { key: 'Escape' })
+    expect(container.querySelector('.dsl-tag-editor')).toBeNull()
+    expect(container.querySelector('button[aria-expanded="true"].dsl-tag-btn')).toBeNull()
+    expect(document.activeElement).toBe(findTagButton('编辑标签：另一个会话'))
+
+    // The edit button toggles the editor without opening the session.
+    await clickElement(findTagButton('编辑标签：另一个会话'))
+    expect(container.querySelector('.dsl-tag-editor')).toBeTruthy()
+    await clickElement(findTagButton('编辑标签：另一个会话'))
+    expect(container.querySelector('.dsl-tag-editor')).toBeNull()
+    expect(harness.ctx.uiWorkspace.openSession).not.toHaveBeenCalled()
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('filters by tag chips with AND semantics, searches tag text, and clears filters', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([
+      { sessionId: 's1', markedAt: 300, tags: ['工作', 'Deep Work'] },
+      { sessionId: 's2', markedAt: 200, tags: ['工作'] },
+      { sessionId: 's3', markedAt: 100, tags: ['个人'] },
+    ])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const rows = () => container.querySelectorAll('.dsl-row')
+    const titles = () => Array.from(container.querySelectorAll('.dsl-row-title')).map((element) => element.textContent)
+    const chip = (tag: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('.dsl-tag-filter'))
+      .find((button) => button.textContent!.startsWith(`#${tag}`))!
+    expect(rows()).toHaveLength(3)
+    expect(chip('工作').textContent).toBe('#工作2')
+    expect(chip('工作').getAttribute('aria-pressed')).toBe('false')
+
+    await clickElement(chip('工作'))
+    expect(chip('工作').getAttribute('aria-pressed')).toBe('true')
+    expect(titles()).toEqual(['整理发布清单', '另一个会话'])
+
+    // Selecting a second tag narrows with AND: no row has both 工作 and 个人.
+    await clickElement(chip('个人'))
+    expect(rows()).toHaveLength(0)
+    expect(container.textContent).toContain('没有匹配的会话')
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '清除筛选')!)
+    expect(rows()).toHaveLength(3)
+    expect(container.querySelector('.dsl-tag-filter[aria-pressed="true"]')).toBeNull()
+
+    // Typing a tag name in the search box matches the row's tags.
+    const search = container.querySelector<HTMLInputElement>('.dsl-search')!
+    await typeInto(search, 'Deep Work')
+    expect(titles()).toEqual(['整理发布清单'])
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '清除搜索')!)
+    expect(rows()).toHaveLength(3)
+
+    // Search and selected tags combine with AND.
+    await clickElement(chip('工作'))
+    await typeInto(container.querySelector<HTMLInputElement>('.dsl-search')!, '另一个')
+    expect(titles()).toEqual(['另一个会话'])
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '清除筛选')!)
+    expect(rows()).toHaveLength(3)
+    expect(container.querySelector<HTMLInputElement>('.dsl-search')!.value).toBe('')
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('does not commit a tag while an IME composition is active', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([{ sessionId: 's1', markedAt: 100 }])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-tag-btn')!)
+    const input = container.querySelector<HTMLInputElement>('.dsl-tag-input')!
+    await typeInto(input, '草稿')
+    await act(async () => { input.dispatchEvent(new Event('compositionstart', { bubbles: true })) })
+    await pressKey(input, { key: 'Enter', isComposing: true })
+    expect(harness.calls.some((call) => call.startsWith('setTags:'))).toBe(false)
+    expect(harness.hostState.items[0].tags).toBeUndefined()
+
+    await act(async () => { input.dispatchEvent(new Event('compositionend', { bubbles: true })) })
+    await pressKey(input, { key: 'Enter' })
+    expect(harness.hostState.items[0].tags).toEqual(['草稿'])
+    expect(harness.calls).toContain('setTags:s1:草稿')
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
 })

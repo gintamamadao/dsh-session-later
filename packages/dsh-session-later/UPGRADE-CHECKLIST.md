@@ -3,7 +3,7 @@
 每次升级 **DSH**（或本插件）后，按这份清单快速回归。
 目标：约 5 分钟内确认「稍后」的标记、计数、行尾徽标、专属面板、打开会话与持久化都仍然可靠。
 
-- 适用基线：DSH `0.4.0-rc.2`，插件 `0.2.0`（`engines.dsh: ^0.4.0-rc.1`）
+- 适用基线：DSH `0.4.0-rc.2`，插件 `0.3.0`（`engines.dsh: ^0.4.0-rc.1`）
 - 环境要求：Node.js 22+、pnpm 11
 - 升级前先记录：旧 DSH 版本 → 新 DSH 版本；插件版本 / 提交哈希；本机 profile 使用本地 `link:` 还是 npm 版本
 - 升级前建议先读 DSH 的升级说明，并保留上一个可用的插件版本，方便回退
@@ -28,7 +28,7 @@ pnpm test
 - [ ] `git status` 只有预期的升级改动（或干净）
 - [ ] 类型检查通过（源码 `strict: true`；测试配置单独通过）
 - [ ] 构建通过，并生成 `dist/index.js`、`dist/typert.js`、`dist/store.js`、`dist/shared.js`、`dist/view.js`、`dist/later-client-store.js`、`dist/client.js`
-- [ ] 全部 Vitest 测试通过（当前 6 个测试文件 / 60 项：存储与校验、真实 Cordis 宿主服务、视图模型、客户端状态、真实 Client bundle 的 jsdom 应用（含 React DOM 驱动置顶开关、Remote 未挂载错误态、英文 locale 回退、置顶失败/竞态/中途关闭/降级提示）、构建与打包契约）
+- [ ] 全部 Vitest 测试通过（当前 6 个测试文件 / 72 项：存储与校验、真实 Cordis 宿主服务、视图模型、客户端状态、真实 Client bundle 的 jsdom 应用（含 React DOM 驱动置顶开关与标签编辑/筛选/输入法、Remote 未挂载错误态、英文 locale 回退、置顶失败/竞态/中途关闭/降级提示）、构建与打包契约）
 - [ ] 构建产物包含当前实现的关键标识（以下命令应输出非零计数）：
 
   ```bash
@@ -36,6 +36,8 @@ pnpm test
   grep -c "uiWorkspace" dist/client.js              # 打开会话所需的注入
   grep -c "session_later" dist/store.js             # 持久化单元
   grep -c "setPinDisabled" dist/client.js           # 关闭置顶开关的 Remote
+  grep -c "setTags" dist/client.js                  # 标签编辑的 Remote
+  grep -c "dsl-tag-editor" dist/client.js           # 标签编辑区
   ```
 
 - [ ] 没有遗留未跟踪的 `.tgz`、缓存或调试文件
@@ -46,7 +48,7 @@ pnpm test
 
 - [ ] 插件管理器中 `include:dsh-session-later`（`dsh-session-later`）为 `enabled: true`、`fiberPhase: "active"`
 - [ ] 插件重载 / 重新安装的结果为 `applied`，且没有与 `dsh-session-later` 相关的 warning
-- [ ] **插件** 页显示 **稍后**，版本为 `0.2.0`（或本次升级后的版本），图标是书签（不是时钟），描述与 README 一致
+- [ ] **插件** 页显示 **稍后**，版本为 `0.3.0`（或本次升级后的版本），图标是书签（不是时钟），描述与 README 一致
 - [ ] 侧栏「全局面板」列表中有「**稍后**」（书签图标，位于「插件市场」之后、「自动化任务」之前）；它不再与「自动化任务」的时钟图标重复
 - [ ] 实时 Client Slots 检查（`cordis_inspect` `Slots.listSubTree`）：
   - `sidebar.workspaces.session.row.action`：`session-later` 处于 `archive`(100) 与 `pin`(200) 之间，`order: 150`，`active: true`；**默认（开关关闭）** 时原生 `pin`(order 200, priority 0) 仍是生效项，没有我们的 `pin` 影子项
@@ -91,7 +93,22 @@ pnpm test
 - [ ] 移出未标记的会话（或对已标记会话重复移出）是幂等的，不报错、不改变其它标记
 - [ ] 测试完成后恢复为进入测试前的状态（测试用标记要移出，不要把临时标记留给用户）
 
-### 3.5 归档与失效（准备一个可安全归档的测试会话）
+### 3.5 标签（0.3.0 新增）
+
+先标记至少两个会话（例如「整理发布清单」「另一个会话」）。测试后移出临时标签或恢复原状。
+
+- [ ] 打开「稍后」面板：每行右侧（× 左侧）出现标签按钮，`title` / `aria-label` 为「编辑标签」；点击后在行下方展开编辑区，已有标签以 `#标签` 显示，输入框右侧显示 `0/5`；点击标签按钮不会打开该会话
+- [ ] 输入「  #工作  」后回车（或输入「工作」后按逗号）：行内出现 `#工作`，`session_later.json` 对应条目出现 `"tags": ["工作"]`；提示与数量角标不变
+- [ ] 先后输入「Work」「work」：只保留第一次写法（不区分大小写去重），不产生重复标签；一次粘贴「个人,  项目 」：两个标签一起加入；点击标签上的 × 立即移除
+- [ ] 连续加到 5 个后再尝试添加第 6 个：出现「每个会话最多 5 个标签」，只保留已接受的标签，输入框禁用并显示「最多 5 个标签」；移除一个后可继续添加
+- [ ] 输入超过 24 个字符、纯空白或只有 `#` 的标签：提示「标签需为 1–24 个字符，且不能包含控制字符」，不写盘；中文输入法选词时按回车不提交，组合结束后回车才提交
+- [ ] 按 Esc 或点「完成」：编辑区收起，焦点回到该行的标签按钮；再次点击标签按钮可切换展开 / 收起
+- [ ] 标签栏：位于搜索框下方，显示 `#工作 2` 等使用数量（数量多的在前）；点击标签筛选，再点取消；多选两个标签时只显示同时包含二者的会话（AND）；与搜索词叠加也是 AND；无匹配时显示「没有匹配的会话」+「清除筛选」，点击后清空搜索与标签选择
+- [ ] 搜索框输入标签文本（如「个人」）可匹配带该标签的会话；标签栏超过 20 个标签时出现「展开全部」，展开后可「收起」
+- [ ] 归档 / 失效行也可编辑标签；移出该会话后标签随条目一起消失，重新标记后为无标签状态；切换置顶开关、重复标记、多窗口刷新后标签保留
+- [ ] 两个窗口同时打开面板：在一个窗口添加 / 移除标签，另一个窗口在通知或重新聚焦后同步（旧版窗口除外）
+
+### 3.6 归档与失效（准备一个可安全归档的测试会话）
 
 - [ ] 归档一个已标记会话后：它仍在「稍后」列表中，带「已归档」标签，且排在同组活跃会话之后；点击该行不打开会话，而是提示「该会话已归档；在侧栏恢复归档后可打开」；该行仍可键盘聚焦（`aria-disabled="true"`，不是原生 `disabled`）
 - [ ] 在侧栏恢复归档后，该行可正常点击打开（标记未丢失）
@@ -100,12 +117,12 @@ pnpm test
 - [ ] Remote 一直未挂载（Host 服务未激活）时，面板显示「稍后的标记暂时不可用」错误横幅（带原因），不显示「还没有稍后的会话」空态、不显示「正在读取稍后的会话」加载文案；会话菜单项为禁用态「稍后标记暂时不可用」，行内书签按钮禁用；面板没有「重试」按钮（无 api 时重试无效）。若之后服务出现，面板应自动恢复（无需刷新页面）
 - [ ] Host 已连接但某次读取/写入失败：横幅显示错误可关闭；随后一次成功刷新（切回窗口 / 另一窗口变更通知）后旧错误横幅消失
 
-### 3.6 多窗口与热重载
+### 3.7 多窗口与热重载
 
 - [ ] 打开同一 Host 的第二个页面 / 窗口：在一个窗口标记或移出后，另一个窗口的计数、行尾书签与列表在窗口获得焦点或收到 `BroadcastChannel` 通知后同步更新
 - [ ] 修改源码并重新构建，经 HMR 重新加载后：入口与插槽仍在、状态不丢、旧文案不残留；卸载再重新应用不会报重复注册或重复 id
 
-### 3.7 关闭置顶功能（0.2.0 新增，测试后恢复原置顶）
+### 3.8 关闭置顶功能（0.2.0 新增，测试后恢复原置顶）
 
 先记录当前的置顶会话（侧栏带图钉标记的行，或读取 `<DSH_HOME>/storages/workspace.json` 的 `pinnedSessionIds`），测试后按原样恢复。
 
@@ -126,7 +143,7 @@ pnpm test
 
 ## 4. 数据、隐私与边界（约 2 分钟）
 
-- [ ] 首次标记后出现 `<DSH_HOME>/storages/session_later.json`（当前机器上为 `~/.dsh/storages/session_later.json`），结构形如：
+- [ ] 首次标记后出现 `<DSH_HOME>/storages/session_later.json`（当前机器上为 `~/.dsh/storages/session_later.json`），结构形如（带标签的条目会多出 `"tags": ["工作"]`）：
 
   ```json
   {
@@ -136,7 +153,7 @@ pnpm test
   }
   ```
 
-  只包含 `sessionId` 与 `markedAt`（以及可选的置顶开关 `pinDisabled: true`）；不包含标题副本、会话正文、消息、标签、工作区内容或路径。
+  只包含 `sessionId` 与 `markedAt`（以及可选的用户标签 `tags: string[]` 与置顶开关 `pinDisabled: true`）；不包含标题副本、会话正文、消息、DSH 侧标签/备注、工作区内容或路径。
 - [ ] 重启 DSH 后，已标记会话仍在「稍后」列表中（测试后移出，恢复干净状态）
 - [ ] 标记 / 移出不会写入会话日志，不改变会话内容；开关关闭时不调用 `pinSession` / `unpinSession`，任何情况下都不调用 `archiveSession` / `unarchiveSession` / `sessionStatus`；归档与未读状态保持原样。**唯一例外**：主动开启「关闭置顶功能」时，插件会经官方 `unpinSession` 取消置顶（并撤销开启期间的新置顶），关闭开关不会自动恢复
 - [ ] 插件不发起网络请求、不加遥测；跨窗口只发同源 `BroadcastChannel` 的 `'changed'` 通知，数据始终以 Host 的 `getState` 为准
@@ -144,6 +161,9 @@ pnpm test
 - [ ] 损坏保护：在 DSH 停止时备份 `session_later.json`，把文件改成非法 JSON、未知 `version`、重复 `sessionId` 或负数 `markedAt` 后启动 DSH：Host 的 `sessionLater` 服务不应激活，文件保持原样不被清空或覆盖；恢复备份并重启即可。若前端抢在 Host 之前渲染，应显示「稍后的标记暂时不可用」而不是空列表
 - [ ] 存储写入失败（可在测试中用只读目录 / 故障注入模拟）：前端保留旧状态并提示错误，不崩溃、不重试死循环
 - [ ] 若 `unpinSession` 调用失败（权限不足、服务缺失等）：开关状态仍按 Host 持久化结果为准，面板/Toast 显示「取消置顶失败」或「置顶服务暂时不可用」，不崩溃、不热循环重试；日志中不应出现凭据或会话正文
+- [ ] 标签写入失败或并发提交（可在测试中让 `setTags` 失败 / 连续点击）：保留修改前的标签，面板横幅 / Toast 显示原因，不崩溃；同一会话在途时不能重复提交（输入与 × 禁用）
+- [ ] 标签损坏保护：在 DSH 停止时备份 `session_later.json`，把某条目的 `tags` 改成非数组、含空串/超长字符串、超过 5 个或大小写不敏感重复后启动 DSH：Host 不应激活，文件保持原样；恢复备份并重启即可
+- [ ] 旧数据兼容：用不含 `tags` 字段的旧 `session_later.json` 启动，面板正常显示且可继续加标签；升级 0.3.0 后刷新所有窗口（旧客户端写入会丢失 `tags`）
 - [ ] 禁用或卸载插件：入口、菜单、徽标消失，会话本身不受影响；`session_later.json` 不被自动删除；重新启用后恢复
 
 ## 5. 升级后重点检查的 DSH 契约
@@ -164,9 +184,10 @@ pnpm test
 - [ ] 会话菜单的原生置顶项仍由 `dsh-client-ui-workspace` 以 `target: 'session', id: 'session.pin'` 注册，且 `ctx.contextMenus.register` 仍对同一 `target + id` 去重、没有删除其它 provider 的公开 API。若未来 DSH 提供官方移除/隐藏原生菜单项的能力，应将置顶开关改为隐藏该项，并移除“菜单仍显示”的限制说明
 - [ ] `ctx.locale.register(ns, { zh, en })` 仍返回 disposer，并对重复的 `ns + locale` 抛错；`ctx.locale.bind(ns)` 返回的翻译函数未命中时返回 key。`apply` 在基础命名空间被旧热重载占用时会注册临时私有命名空间，`tr` 未命中时回退到内置 `DICT`
 - [ ] 语言回退依赖 `ctx.locale.getLocale()`（或 `getSnapshot()`）返回 `{ active, locales, revision }`；`active` 为 `zh*` 时回退中文，其它回退英文。若 DSH 改了快照字段名或 `active` 不再是语言码，需更新 `src/client.ts` 的 `fallbackLang` 并在 jsdom fake 中同步（当前 fake 提供 `getLocale/getSnapshot`）
-- [ ] `ctx.remote.$mount(contribution)` 仍接受 `{ package, descriptors }`；客户端描述符 id 为 `sessionLater/getState`、`sessionLater/setLater`、`sessionLater/setPinDisabled`，`namespace`/`service` 均为 `sessionLater`；Host 方法返回 `{ ok: true, value }` / `{ ok: false, error }`；卸载函数可释放
+- [ ] `ctx.remote.$mount(contribution)` 仍接受 `{ package, descriptors }`；客户端描述符 id 为 `sessionLater/getState`、`sessionLater/setLater`、`sessionLater/setPinDisabled`、`sessionLater/setTags`，`namespace`/`service` 均为 `sessionLater`；Host 方法返回 `{ ok: true, value }` / `{ ok: false, error }`；卸载函数可释放
+- [ ] `sessionLater/setTags(sessionId, tags)` 仅允许已标记会话，替换该条目的完整标签数组并返回 `LaterState`；`tags` 为字符串数组、最多 5 个、每个 1–24 个码点；Host 负责规范化（NFC、trim、去 `#`、合并空白）与大小写不敏感去重；状态载荷中 `LaterItem.tags?: string[]` 可选、空列表省略，`LaterState.version` 仍为 `1`
 - [ ] 官方工作区 Remote 仍可通过 `ctx.get('remote.workspace')` / `ctx.remote.workspace` 访问：`unpinSession({ sessionId })` 返回 RemoteResult（`{ ok: true, value: { pinnedSessionIds } }` 或 `{ ok: false, error }`），成功后会更新 `ctx.workspaces.list` 的 `pinnedSessionIds`。注意它不是 `inject` 项，只是尽力获取的官方可选能力
-- [ ] Host 侧仍通过 `exports['./typert']` 提供 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、`invocations` 为三个方法描述符），`SessionLaterService` 继承 `TypertRemoteService` 并在构造后由 `Remote(name)` 初始器在原型上注册标记
+- [ ] Host 侧仍通过 `exports['./typert']` 提供 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、`invocations` 为四个方法描述符），`SessionLaterService` 继承 `TypertRemoteService` 并在构造后由 `Remote(name)` 初始器在原型上注册标记
 - [ ] Host 侧 `static inject = ['storage', 'storage.backend.json', 'typert']` 仍有效；`ctx.storage.backend.get('json')` 返回带 `kv.open()` 的后端；JSON KV 单元描述符 `{ name: 'session_later', version: 1, tables: [], hasGlobal: true }` 可打开；`unit.loadAll()` / `setGlobal()` / `close()` 存在；`Service.init` 仍会被 Cordis 调用；全局状态允许可选 `pinDisabled: boolean`（旧数据无此字段仍须可读）
 - [ ] 依赖包版本与 DSH 运行时匹配：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`（均为运行时依赖；Host 通过 `tsc` 输出 ESM，未打包进 bundle）；`react` 仍是 Client 的 external，不能打进 `dist/client.js`
 - [ ] `package.json` 的 `exports` 仍包含 `.`、`./client`、`./typert`、`./locale/*.json`、`./icon`、`./package.json`；`dsh.bundle.patch` 与 `dsh.client`（`platform: 'web'`、`immediately: true`、`inject` 列表）仍被 DSH 识别
@@ -202,6 +223,9 @@ pnpm test
 | 关闭开关后原生置顶按钮没有恢复 | 置顶占位器是否已释放（`pinDisabled` 变为移除 / false 时 `removePinBlocker`）；检查 `sidebar.workspaces.session.row.action` 是否只剩原生 `pin`；必要时刷新页面或重载插件 |
 | 关闭置顶期间会话菜单里仍有「置顶会话」 | 预期限制：DSH 没有公开 API 移除原生会话菜单项；选择它会被监听器立即取消并提示「置顶已关闭，已自动取消置顶」。若未被取消，检查 `workspaces.list.subscribe` 与 `remote.workspace.unpinSession` |
 | 开启置顶开关后之前被取消的置顶没回来 | 预期行为：关闭开关只恢复置顶能力，不恢复被取消的置顶；需要手动重新置顶 |
+| 标签按钮点了没反应或一直不可用 | 面板 `phase` 是否 `ready`；该会话是否在 `pending`；Host 是否已重载含 `setTags` 的新版本（新增 Remote 后仅刷新 Client 会 404）；确认构建产物含 `setTags` 与 `dsl-tag-editor` |
+| 标签保存失败或提示「未标记为稍后」 | 看 Toast / 横幅信息（字符限制、最多 5 个、未标记会话）；确认会话仍在「稍后」中（可能已在另一窗口被移出）；检查 Host 日志与 `session_later.json` 的 `tags` |
+| 标签筛选结果不对 | 多选标签是 AND（需同时包含）；搜索词与标签也是 AND；已不存在的标签会被忽略；确认没有被旧版窗口写丢 `tags` |
 | 开关状态与其它窗口不一致 | `BroadcastChannel` 或窗口 focus 刷新是否触发 `store.refresh()`；Host 的 `pinDisabled` 是否已持久化；检查 `setPinDisabled` Remote 是否成功返回 |
 
 ## 7. 回退方式

@@ -13,12 +13,21 @@ export const STORAGE_UNIT = 'session_later'
 /** Upper bound grows with the product; it exists only to reject corrupt data. */
 export const MAX_LATER_SESSIONS = 10_000
 
+export const MAX_TAGS_PER_SESSION = 5
+export const MAX_TAG_LENGTH = 24
+
+export const TAG_INVALID_MESSAGE = `标签需为 1–${MAX_TAG_LENGTH} 个字符，且不能包含控制字符`
+export const TAG_LIMIT_MESSAGE = `每个会话最多 ${MAX_TAGS_PER_SESSION} 个标签`
+const TAG_CONTROL_CHARS = /[\u0000-\u001F\u007F]/
+
 export const CORRUPT_MESSAGE = '会话「稍后」数据版本不兼容或已损坏，未作修改'
 
 export interface LaterItem {
   readonly sessionId: string
   /** Unix epoch milliseconds when the user marked the Session. */
   readonly markedAt: number
+  /** User labels, absent when empty. Unique (case-insensitive) per item. */
+  readonly tags?: readonly string[]
 }
 
 export interface LaterState {
@@ -33,6 +42,73 @@ export function emptyState(): LaterState {
   return { version: 1, items: [] }
 }
 
+export function sameTags(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+/**
+ * Canonical form of one user-entered tag: NFC, trim, drop leading #/＃,
+ * collapse whitespace, 1..MAX_TAG_LENGTH code points, no control characters.
+ */
+export function normalizeTagText(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error(TAG_INVALID_MESSAGE)
+  const text = raw.normalize('NFC').trim().replace(/^[#＃]+/, '').trim().replace(/\s+/g, ' ')
+  if (TAG_CONTROL_CHARS.test(text)) throw new Error(TAG_INVALID_MESSAGE)
+  const length = Array.from(text).length
+  if (length === 0 || length > MAX_TAG_LENGTH) throw new Error(TAG_INVALID_MESSAGE)
+  return text
+}
+
+/**
+ * Validate and canonicalize a complete tag list sent by a client. Duplicates
+ * (case-insensitive) collapse to their first spelling; the limit applies to
+ * the deduplicated result.
+ */
+export function normalizeTagList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) throw new Error(TAG_INVALID_MESSAGE)
+  // Bound the work before normalizing untrusted input.
+  if (raw.length > 100) throw new Error(TAG_LIMIT_MESSAGE)
+  const tags: string[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    const tag = normalizeTagText(entry)
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    tags.push(tag)
+  }
+  if (tags.length > MAX_TAGS_PER_SESSION) throw new Error(TAG_LIMIT_MESSAGE)
+  return tags
+}
+
+/** Stored tags are trusted only after checking shape, limits and uniqueness. */
+function normalizeStoredTags(raw: unknown): readonly string[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length > MAX_TAGS_PER_SESSION) throw new Error(CORRUPT_MESSAGE)
+  const tags: string[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (typeof entry !== 'string') throw new Error(CORRUPT_MESSAGE)
+    let tag: string
+    try {
+      tag = normalizeTagText(entry)
+    } catch {
+      throw new Error(CORRUPT_MESSAGE)
+    }
+    const key = tag.toLowerCase()
+    if (seen.has(key)) throw new Error(CORRUPT_MESSAGE)
+    seen.add(key)
+    tags.push(tag)
+  }
+  return tags.length > 0 ? tags : undefined
+}
+
 export function sameState(a: LaterState, b: LaterState): boolean {
   if (a === b) return true
   if ((a.pinDisabled === true) !== (b.pinDisabled === true)) return false
@@ -41,6 +117,7 @@ export function sameState(a: LaterState, b: LaterState): boolean {
     const left = a.items[index]
     const right = b.items[index]
     if (left.sessionId !== right.sessionId || left.markedAt !== right.markedAt) return false
+    if (!sameTags(left.tags, right.tags)) return false
   }
   return true
 }
@@ -55,7 +132,8 @@ function normalizeItem(raw: unknown): LaterItem {
   if (typeof sessionId !== 'string' || sessionId.trim().length === 0) throw new Error(CORRUPT_MESSAGE)
   if (typeof markedAt !== 'number' || !Number.isFinite(markedAt) || markedAt < 0) throw new Error(CORRUPT_MESSAGE)
   if (!Number.isInteger(markedAt)) throw new Error(CORRUPT_MESSAGE)
-  return { sessionId, markedAt }
+  const tags = normalizeStoredTags(raw.tags)
+  return { sessionId, markedAt, ...(tags !== undefined ? { tags } : {}) }
 }
 
 /** Validate untrusted saved or incoming state; never silently drops user data. */

@@ -10,6 +10,7 @@ export interface LaterRow {
   readonly title: string
   readonly workspace: string
   readonly markedAt: number
+  readonly tags: readonly string[]
   readonly updatedAt: number | null
   readonly archived: boolean
   readonly missing: boolean
@@ -123,10 +124,11 @@ export function buildRows(
       sessionId: item.sessionId,
       // DSH always projects displayTitle (title → project directory name → id);
       // `title` itself is optional. Prefer the full display title when present.
-      title: cleanText(summary?.displayTitle) || cleanText(summary?.title),
-      workspace,
-      markedAt: item.markedAt,
-      updatedAt: finiteNumber(summary?.updatedAt) ?? finiteNumber(summary?.createdAt),
+        title: cleanText(summary?.displayTitle) || cleanText(summary?.title),
+        workspace,
+        markedAt: item.markedAt,
+        tags: Array.isArray(item.tags) ? [...item.tags] : [],
+        updatedAt: finiteNumber(summary?.updatedAt) ?? finiteNumber(summary?.createdAt),
       archived: archivedIds.has(item.sessionId),
       missing: sessionsLoaded && summary === undefined,
       running: status.running === true,
@@ -148,10 +150,48 @@ export function buildRows(
   return rows
 }
 
-export function filterRows(rows: readonly LaterRow[], query: string): LaterRow[] {
+export interface TagStat {
+  /** Lower-cased identity used for matching and selection state. */
+  readonly key: string
+  /** Display spelling: the first form encountered in row order. */
+  readonly tag: string
+  readonly count: number
+}
+
+/**
+ * Distinct tags across the rows with their usage counts, ordered by count
+ * (descending) then name. Tags are compared case-insensitively.
+ */
+export function collectTags(rows: readonly LaterRow[]): TagStat[] {
+  const stats = new Map<string, { tag: string; count: number }>()
+  for (const row of rows) {
+    for (const tag of row.tags) {
+      const key = tag.toLowerCase()
+      const existing = stats.get(key)
+      if (existing) existing.count += 1
+      else stats.set(key, { tag, count: 1 })
+    }
+  }
+  return [...stats.entries()]
+    .map(([key, value]) => ({ key, tag: value.tag, count: value.count }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag) || left.key.localeCompare(right.key))
+}
+
+/**
+ * Search matches title, workspace or tag text. Selected tags are a case-insensitive
+ * AND filter: every selected tag must be present on the row.
+ */
+export function filterRows(rows: readonly LaterRow[], query: string, selectedTags: readonly string[] = []): LaterRow[] {
   const needle = query.trim().toLowerCase()
-  if (needle.length === 0) return [...rows]
-  return rows.filter((row) => `${row.title}\n${row.workspace}`.toLowerCase().includes(needle))
+  const selected = [...new Set(selectedTags.map((tag) => tag.toLowerCase()))]
+  return rows.filter((row) => {
+    if (selected.length > 0) {
+      const keys = new Set(row.tags.map((tag) => tag.toLowerCase()))
+      if (!selected.every((tag) => keys.has(tag))) return false
+    }
+    if (needle.length === 0) return true
+    return `${row.title}\n${row.workspace}\n${row.tags.join('\n')}`.toLowerCase().includes(needle)
+  })
 }
 
 /** Compact relative time for a list row; deterministic for a supplied `now`. */

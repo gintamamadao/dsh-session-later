@@ -21,7 +21,7 @@ describe('package and build artifacts', () => {
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
     expect(pkg.engines.dsh).toContain('0.4.0-rc.1')
-    for (const file of ['dist', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md', 'LICENSE', 'CHANGELOG.md']) {
+    for (const file of ['dist', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md', 'GUIDE.md', 'LICENSE', 'CHANGELOG.md', 'ARCHITECTURE.md', 'UPGRADE-CHECKLIST.md']) {
       expect(pkg.files).toContain(file)
     }
   })
@@ -44,7 +44,7 @@ describe('package and build artifacts', () => {
     expect(source).not.toContain('document.body.appendChild')
   })
 
-  it('exports mountable Host Remote definitions for getState and setLater', async () => {
+  it('exports mountable Host Remote definitions for every Remote method', async () => {
     const built = await import('../dist/typert.js')
     expect(built.TYPERT.package).toBe('dsh-session-later')
     expect(built.TYPERT.face).toBe('host')
@@ -53,12 +53,15 @@ describe('package and build artifacts', () => {
       'dsh-session-later#sessionLater/getState',
       'dsh-session-later#sessionLater/setLater',
       'dsh-session-later#sessionLater/setPinDisabled',
+      'dsh-session-later#sessionLater/setTags',
     ])
     expect(descriptors[0].parameters).toEqual([])
     expect(descriptors[1].method).toBe('setLater')
     expect(descriptors[1].parameters).toHaveLength(2)
     expect(descriptors[2].method).toBe('setPinDisabled')
     expect(descriptors[2].parameters).toHaveLength(1)
+    expect(descriptors[3].method).toBe('setTags')
+    expect(descriptors[3].parameters).toHaveLength(2)
   })
 
   it('exports a Host apply function for the bundle patch row', async () => {
@@ -67,6 +70,8 @@ describe('package and build artifacts', () => {
     expect(typeof host.SessionLaterService).toBe('function')
     expect(typeof host.SessionLaterService.prototype.getState).toBe('function')
     expect(typeof host.SessionLaterService.prototype.setLater).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.setPinDisabled).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.setTags).toBe('function')
   })
 
   it('provides localized display metadata for both locales', async () => {

@@ -15,9 +15,14 @@ class FakeApi implements LaterApi {
   getStateImpl: () => Promise<unknown> = async () => state()
   setLaterImpl: (sessionId: string, later: boolean) => Promise<unknown> = async () => state()
   setPinDisabledImpl: (disabled: boolean) => Promise<unknown> = async (disabled) => ({ ...state(), ...(disabled ? { pinDisabled: true } : {}) })
+  setTagsImpl: (sessionId: string, tags: readonly string[]) => Promise<unknown> = async (sessionId, tags) => ({
+    version: 1,
+    items: [{ sessionId, markedAt: 1000, ...(tags.length > 0 ? { tags: [...tags] } : {}) }],
+  })
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
   setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
+  setTags(sessionId: string, tags: readonly string[]) { this.calls.push(`setTags:${sessionId}:${tags.join(',')}`); return this.setTagsImpl(sessionId, tags) }
 }
 
 describe('LaterClientStore', () => {
@@ -201,6 +206,36 @@ describe('LaterClientStore', () => {
     api.setPinDisabledImpl = async () => { throw new Error('pin unavailable') }
     expect(await store.setPinDisabled(true)).toBe(false)
     expect(store.getSnapshot()).toMatchObject({ pinDisabled: false, pinPending: false, lastError: 'pin unavailable' })
+  })
+
+  it('updates tags through the serial queue and keeps the old tags on failure', async () => {
+    const api = new FakeApi()
+    const gate = deferred<unknown>()
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000 }] })
+    api.setTagsImpl = () => gate.promise
+    const notify = vi.fn()
+    const mutated = vi.fn()
+    const store = new LaterClientStore(notify, mutated)
+    store.attach(api)
+    await store.refresh()
+    const updating = store.setTags('a', ['工作'])
+    expect(store.getSnapshot().pending.has('a')).toBe(true)
+    // A second mutation for the same session is ignored while the first is in flight.
+    expect(await store.setLater('a', false)).toBe(false)
+    expect(await store.setTags('a', ['x'])).toBe(false)
+    gate.resolve({ version: 1, items: [{ sessionId: 'a', markedAt: 1000, tags: ['工作'] }] })
+    expect(await updating).toBe(true)
+    expect(store.getSnapshot().items[0].tags).toEqual(['工作'])
+    expect(store.getSnapshot().pending.size).toBe(0)
+    expect(mutated).toHaveBeenCalledTimes(1)
+
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000, tags: ['工作'] }] })
+    api.setTagsImpl = async () => { throw new Error('tag write failed') }
+    await store.refresh()
+    expect(await store.setTags('a', ['x'])).toBe(false)
+    expect(store.getSnapshot().items[0].tags).toEqual(['工作'])
+    expect(store.getSnapshot().lastError).toBe('tag write failed')
+    expect(notify).toHaveBeenCalledWith('tag write failed', false)
   })
 
   it('unwraps typical error shapes', () => {

@@ -2,7 +2,9 @@ import {
   MAX_LATER_SESSIONS,
   STORAGE_UNIT,
   emptyState,
+  normalizeTagList,
   normalizeState,
+  sameTags,
   sameState,
   type LaterState,
 } from './shared.js'
@@ -65,7 +67,10 @@ export class SessionLaterStore {
   snapshot(): LaterState {
     return {
       version: 1,
-      items: this.state.items.map((item) => ({ ...item })),
+      items: this.state.items.map((item) => ({
+        ...item,
+        ...(item.tags !== undefined ? { tags: [...item.tags] } : {}),
+      })),
       ...(this.state.pinDisabled === true ? { pinDisabled: true } : {}),
     }
   }
@@ -127,6 +132,38 @@ export class SessionLaterStore {
       if ((state.pinDisabled === true) === disabled) return state
       if (disabled) return { version: 1, items: state.items, pinDisabled: true }
       return { version: 1, items: state.items }
+    })
+  }
+
+  /** Replace the tags of one marked Session; rejects unmarked sessions. */
+  setTags(sessionId: string, tags: unknown): Promise<LaterState> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      return Promise.reject(new Error('会话 ID 无效'))
+    }
+    let normalized: string[]
+    try {
+      normalized = normalizeTagList(tags)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    return this.commit((state) => {
+      const index = state.items.findIndex((item) => item.sessionId === sessionId)
+      if (index < 0) throw new Error('该会话未标记为稍后，无法编辑标签')
+      const current = state.items[index]
+      if (sameTags(current.tags, normalized)) return state
+      const items = state.items.map((item, position) => {
+        if (position !== index) return item
+        return {
+          sessionId: item.sessionId,
+          markedAt: item.markedAt,
+          ...(normalized.length > 0 ? { tags: normalized } : {}),
+        }
+      })
+      return {
+        version: 1,
+        items,
+        ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+      }
     })
   }
 

@@ -5,7 +5,7 @@ import {
   type JsonKvBackend,
   type KvUnit,
 } from '../src/store.js'
-import { MAX_LATER_SESSIONS, normalizeState, sameState } from '../src/shared.js'
+import { MAX_LATER_SESSIONS, normalizeState, normalizeTagList, normalizeTagText, sameState } from '../src/shared.js'
 
 class MemoryKv {
   global: unknown = undefined
@@ -87,7 +87,42 @@ describe('normalizeState', () => {
     expect(sameState({ version: 1, items: [], pinDisabled: true }, { version: 1, items: [] })).toBe(false)
   })
 
+  it('accepts canonical tags and rejects malformed stored tags', () => {
+    expect(normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['工作', 'Deep Work'] }] }))
+      .toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['工作', 'Deep Work'] }] })
+    expect(normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: [] }] }))
+      .toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 1 }] })
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: 'x' }] })).toThrow()
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: [''] }] })).toThrow()
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: [1] }] })).toThrow()
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['a', 'A'] }] })).toThrow()
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['a', 'b', 'c', 'd', 'e', 'f'] }] })).toThrow()
+    expect(() => normalizeState({ version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['x'.repeat(25)] }] })).toThrow()
+    expect(sameState(
+      { version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['x'] }] },
+      { version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['y'] }] },
+    )).toBe(false)
+  })
+
+  it('normalizes user-entered tags and enforces the limits', () => {
+    expect(normalizeTagText('  ＃＃工作  安排  ')).toBe('工作 安排')
+    expect(normalizeTagText('Deep   Work')).toBe('Deep Work')
+    expect(normalizeTagText('#工作')).toBe('工作')
+    expect(normalizeTagText('😀'.repeat(24))).toBe('😀'.repeat(24))
+    expect(() => normalizeTagText('😀'.repeat(25))).toThrow()
+    expect(() => normalizeTagText('   ')).toThrow()
+    expect(() => normalizeTagText('a\u0007b')).toThrow()
+    expect(normalizeTagList([' 工作 ', '工作', 'Work', 'work', '个人'])).toEqual(['工作', 'Work', '个人'])
+    expect(() => normalizeTagList(['1', '2', '3', '4', '5', '6'])).toThrow('最多 5 个标签')
+    expect(() => normalizeTagList('not an array')).toThrow()
+    expect(normalizeTagList(Array.from({ length: 6 }, (_, index) => `tag${index % 2}`))).toEqual(['tag0', 'tag1'])
+  })
+
   it('compares states by value', () => {
+    expect(sameState(
+      { version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['x'] }] },
+      { version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['x'] }] },
+    )).toBe(true)
     const a = { version: 1 as const, items: [{ sessionId: 'a', markedAt: 1 }] }
     expect(sameState(a, { version: 1, items: [{ sessionId: 'a', markedAt: 1 }] })).toBe(true)
     expect(sameState(a, { version: 1, items: [{ sessionId: 'a', markedAt: 2 }] })).toBe(false)
@@ -166,6 +201,60 @@ describe('SessionLaterStore', () => {
     expect(reopened.snapshot().pinDisabled).toBeUndefined()
     await expect(reopened.setPinDisabled('yes' as unknown as boolean)).rejects.toThrow('布尔值')
     await reopened.close()
+  })
+
+  it('stores normalized tags on a marked session, preserves them across other writes, and removes them with the mark', async () => {
+    const { backend, store } = await openStore()
+    await store.setLater('a', true, 100)
+    expect(await store.setTags('a', [' 工作 ', '工作', '#等待', 'Work'])).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 100, tags: ['工作', '等待', 'Work'] }],
+    })
+    expect(backend.saved).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 100, tags: ['工作', '等待', 'Work'] }],
+    })
+    // Idempotent (case-insensitive) re-submission is a no-op without a write.
+    const writes = backend.units[0].writeCount
+    expect(await store.setTags('a', ['工作', '等待', 'Work'])).toEqual(store.snapshot())
+    expect(backend.units[0].writeCount).toBe(writes)
+    // Other writes keep the tags.
+    await store.setPinDisabled(true)
+    expect(store.snapshot().items[0].tags).toEqual(['工作', '等待', 'Work'])
+    await store.setLater('b', true, 200)
+    expect(store.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toEqual(['工作', '等待', 'Work'])
+    // An empty list removes the tags field entirely.
+    expect(await store.setTags('a', [])).toEqual({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
+      pinDisabled: true,
+    })
+    expect(store.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toBeUndefined()
+    // Unmarking drops the tags; re-marking starts clean.
+    await store.setTags('a', ['x'])
+    await store.setLater('a', false)
+    await store.setLater('a', true, 300)
+    expect(store.snapshot().items[0]).toEqual({ sessionId: 'a', markedAt: 300 })
+    // Snapshot copies are defensive for tag arrays too.
+    await store.setTags('a', ['y'])
+    const snapshot = store.snapshot() as unknown as { items: Array<{ tags?: string[] }> }
+    snapshot.items[0].tags!.push('injected')
+    expect(store.snapshot().items[0].tags).toEqual(['y'])
+    await store.close()
+    const reopened = await SessionLaterStore.open(backend)
+    expect(reopened.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toEqual(['y'])
+    await reopened.close()
+  })
+
+  it('rejects tag edits for unknown sessions or invalid tag input', async () => {
+    const { store } = await openStore()
+    await expect(store.setTags('missing', ['x'])).rejects.toThrow('未标记为稍后')
+    await store.setLater('a', true, 1)
+    await expect(store.setTags('a', ['1', '2', '3', '4', '5', '6'])).rejects.toThrow('最多 5 个标签')
+    await expect(store.setTags('a', ['   '])).rejects.toThrow(/标签/)
+    await expect(store.setTags('a', 'nope')).rejects.toThrow(/标签/)
+    await expect(store.setTags('', ['x'])).rejects.toThrow('会话 ID 无效')
+    await store.close()
   })
 
   it('serializes concurrent writes and persists across reopen', async () => {

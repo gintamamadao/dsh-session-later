@@ -13,10 +13,14 @@
  */
 import React from 'react'
 import {
+  MAX_TAG_LENGTH,
+  MAX_TAGS_PER_SESSION,
   PANEL_ID,
   PACKAGE_NAME,
   REMOTE_NAMESPACE,
+  normalizeTagList,
   normalizeState,
+  normalizeTagText,
   type LaterState,
 } from './shared.js'
 import {
@@ -27,6 +31,7 @@ import {
 } from './later-client-store.js'
 import {
   buildRows,
+  collectTags,
   filterRows,
   formatRelative,
   type LaterRow,
@@ -51,7 +56,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     retry: '重试',
     emptyTitle: '还没有稍后的会话',
     emptyHint: '在侧栏会话行悬停点击书签，或在会话菜单选择「标记为稍后」。',
-    searchPlaceholder: '搜索标题或工作区…',
+    searchPlaceholder: '搜索标题、工作区或标签…',
     searchLabel: '搜索稍后的会话',
     noMatches: '没有匹配的会话',
     clearSearch: '清除搜索',
@@ -84,6 +89,18 @@ const DICT: Record<Lang, Record<string, string>> = {
     pinUnpinFailed: '取消置顶失败',
     pinUnavailable: '置顶服务暂时不可用',
     pinPolicyUnavailable: '置顶策略未能完全生效，请检查 DSH 版本兼容性',
+    editTags: '编辑标签',
+    tagInputLabel: '给该会话添加标签',
+    tagAddPlaceholder: '输入标签，回车或逗号确认',
+    tagLimitPlaceholder: '最多 {max} 个标签',
+    tagDone: '完成',
+    tagInvalid: '标签需为 1–{max} 个字符，且不能包含控制字符',
+    tagTooMany: '每个会话最多 {max} 个标签',
+    tagRemoveLabel: '移除标签：{tag}',
+    tagsFilterLabel: '按标签筛选',
+    clearFilters: '清除筛选',
+    showAllTags: '展开全部',
+    hideAllTags: '收起',
     footerNote: '标记只保存在本机 DSH 数据目录，不写入对话内容和会话日志。',
     dismiss: '关闭',
     openLabel: '打开会话：{title}',
@@ -100,7 +117,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     retry: 'Retry',
     emptyTitle: 'Nothing marked Later yet',
     emptyHint: 'Hover a sidebar session and click the bookmark, or choose “Mark as Later” from its menu.',
-    searchPlaceholder: 'Search by title or workspace…',
+    searchPlaceholder: 'Search title, workspace, or tag…',
     searchLabel: 'Search Later sessions',
     noMatches: 'No matching sessions',
     clearSearch: 'Clear search',
@@ -133,6 +150,18 @@ const DICT: Record<Lang, Record<string, string>> = {
     pinUnpinFailed: 'Could not unpin the session',
     pinUnavailable: 'Pinning is temporarily unavailable',
     pinPolicyUnavailable: 'The pinning policy did not fully apply; check DSH version compatibility',
+    editTags: 'Edit tags',
+    tagInputLabel: 'Add a tag to this session',
+    tagAddPlaceholder: 'Add a tag, press Enter or comma',
+    tagLimitPlaceholder: 'Up to {max} tags',
+    tagDone: 'Done',
+    tagInvalid: 'Tags must be 1–{max} characters with no control characters',
+    tagTooMany: 'Up to {max} tags per session',
+    tagRemoveLabel: 'Remove tag: {tag}',
+    tagsFilterLabel: 'Filter by tag',
+    clearFilters: 'Clear filters',
+    showAllTags: 'Show all',
+    hideAllTags: 'Show less',
     footerNote: 'Marks live only in this machine’s DSH data directory. Conversation content and session logs are not touched.',
     dismiss: 'Dismiss',
     openLabel: 'Open session: {title}',
@@ -155,6 +184,12 @@ const PANEL_CSS = `
 .dsl-search { width: 100%; box-sizing: border-box; height: 36px; padding: 0 12px 0 34px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; outline: none; }
 .dsl-search::placeholder { color: var(--dsw-alias-label-secondary); }
 .dsl-search:focus { border-color: var(--dsw-alias-brand-primary); }
+.dsl-tag-filters { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dsl-tag-filter { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 26px; padding: 0 9px; box-sizing: border-box; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+.dsl-tag-filter:hover { border-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary); }
+.dsl-tag-filter[aria-pressed="true"] { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
+.dsl-tag-filter-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsl-tag-filter-count { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
 .dsl-text-button { flex: none; height: 30px; padding: 0 8px; border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; }
 .dsl-text-button:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsl-banner { margin-top: 16px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5; }
@@ -163,11 +198,13 @@ const PANEL_CSS = `
 .dsl-action { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; cursor: pointer; }
 .dsl-action:hover { background: var(--dsw-alias-bg-layer-2); }
 .dsl-list { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.dsl-row { display: flex; align-items: stretch; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); transition: border-color .15s ease, background .15s ease; }
+.dsl-row { display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); transition: border-color .15s ease, background .15s ease; }
 .dsl-row:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
+.dsl-row.is-editing { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
+.dsl-row-line { display: flex; align-items: stretch; min-width: 0; }
 .dsl-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 14px; border: none; border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dsl-row-main[aria-disabled="true"] { cursor: default; }
-.dsl-row-main:focus-visible, .dsl-icon-button:focus-visible, .dsl-action:focus-visible, .dsl-text-button:focus-visible, .dsl-search:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.dsl-row-main:focus-visible, .dsl-icon-button:focus-visible, .dsl-action:focus-visible, .dsl-text-button:focus-visible, .dsl-search:focus-visible, .dsl-tag-filter:focus-visible, .dsl-tag-remove:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 .dsl-row-glyph { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-state-warn-primary); display: inline-flex; align-items: center; justify-content: center; }
 .dsl-row.is-archived .dsl-row-glyph, .dsl-row.is-missing .dsl-row-glyph { color: var(--dsw-alias-label-secondary); }
 .dsl-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -182,6 +219,22 @@ const PANEL_CSS = `
 .dsl-chip.is-waiting { color: var(--dsw-alias-state-warn-primary); }
 .dsl-chip.is-unread { color: var(--dsw-alias-brand-primary); }
 .dsl-chip.is-missing { color: var(--dsw-alias-state-error-primary); }
+.dsl-row-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.dsl-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 180px; min-width: 0; height: 19px; padding: 0 6px; box-sizing: border-box; border-radius: 5px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); font-size: 11px; line-height: 1; white-space: nowrap; }
+.dsl-row:hover .dsl-tag { background: var(--dsw-alias-bg-layer-1); }
+.dsl-tag-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsl-tag-remove { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; padding: 0; border: none; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+.dsl-tag-remove:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.dsl-tag-remove:disabled { opacity: .45; cursor: default; }
+.dsl-tag-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 12px 60px; border-top: 1px solid var(--dsw-alias-border-l1); cursor: default; }
+.dsl-tag-editor-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dsl-tag-input-row { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 200px; }
+.dsl-tag-input { flex: 1; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 9px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; outline: none; }
+.dsl-tag-input::placeholder { color: var(--dsw-alias-label-secondary); }
+.dsl-tag-input:focus { border-color: var(--dsw-alias-brand-primary); }
+.dsl-tag-input:disabled { opacity: .55; cursor: default; }
+.dsl-tag-count { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsl-tag-error { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
 .dsl-row-side { display: flex; align-items: center; padding-right: 8px; flex: none; }
 .dsl-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; border: none; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .dsl-icon-button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
@@ -206,7 +259,7 @@ const PANEL_CSS = `
 .dsl-spinner { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-brand-primary); border-radius: 50%; animation: dsl-spin .8s linear infinite; }
 @keyframes dsl-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .dsl-spinner { animation: none; } .dsl-switch, .dsl-switch-thumb { transition: none; } }
-@media (max-width: 640px) { .dsl-page { padding: 22px 16px 36px; } .dsl-workspace { max-width: 160px; } }
+@media (max-width: 640px) { .dsl-page { padding: 22px 16px 36px; } .dsl-workspace { max-width: 160px; } .dsl-tag-editor { padding-left: 12px; } }
 `
 
 function fill(template: string, params: Record<string, string | number>): string {
@@ -249,6 +302,18 @@ function RemoveGlyph({ size = 14 }: { size?: number }): React.ReactNode {
     d: 'M7 7l10 10M17 7L7 17', stroke: 'currentColor', strokeWidth: 1.9,
     strokeLinecap: 'round',
   }))
+}
+
+function TagGlyph({ size = 15 }: { size?: number }): React.ReactNode {
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    'aria-hidden': 'true', focusable: 'false', style: { display: 'block' },
+  },
+  h('path', {
+    d: 'M4.2 5.6v5.3l8.9 8.9 7.1-7.1-8.9-8.9H5.6a1.4 1.4 0 0 0-1.4 1.4Z',
+    stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round',
+  }),
+  h('circle', { cx: 8.4, cy: 8.4, r: 1.25, fill: 'currentColor' }))
 }
 
 /* ------------------------------------------------------------------ */
@@ -368,10 +433,26 @@ function LaterPanel(props: any): React.ReactNode {
   const workspaces = typeof props.useWorkspaces === 'function' ? props.useWorkspaces((value: any) => value) : undefined
   const statuses = typeof props.useSessionStatus === 'function' ? props.useSessionStatus((value: any) => value) : undefined
   const [query, setQuery] = React.useState('')
+  const [selectedTags, setSelectedTags] = React.useState<string[]>([])
+  const [editingSessionId, setEditingSessionId] = React.useState<string | null>(null)
+  const [tagDraft, setTagDraft] = React.useState('')
+  const [tagError, setTagError] = React.useState<string | null>(null)
+  const [tagsExpanded, setTagsExpanded] = React.useState(false)
+  const composingRef = React.useRef(false)
+  const tagButtonsRef = React.useRef<Record<string, HTMLButtonElement | null>>({})
   const t = (key: string): string => tr(key) || key
+  const allRows = React.useMemo<LaterRow[]>(
+    () => buildRows(snapshot.items, sessions, workspaces, statuses),
+    [snapshot.items, sessions, workspaces, statuses],
+  )
+  const tagStats = React.useMemo(() => collectTags(allRows), [allRows])
+  const activeTagKeys = React.useMemo(() => {
+    const available = new Set(tagStats.map((stat) => stat.key))
+    return selectedTags.filter((key) => available.has(key))
+  }, [selectedTags, tagStats])
   const rows = React.useMemo<LaterRow[]>(
-    () => filterRows(buildRows(snapshot.items, sessions, workspaces, statuses), query),
-    [snapshot.items, sessions, workspaces, statuses, query],
+    () => filterRows(allRows, query, activeTagKeys),
+    [allRows, query, activeTagKeys],
   )
   const lang: Lang = tr('__lang') === 'en' ? 'en' : 'zh'
   // Keep relative times fresh while the panel stays open for a long time.
@@ -381,6 +462,69 @@ function LaterPanel(props: any): React.ReactNode {
     return () => clearInterval(timer)
   }, [])
   const total = snapshot.items.length
+  const filtersActive = query.trim().length > 0 || activeTagKeys.length > 0
+
+  // Close the tag editor if its row disappears (removed here or in another window).
+  React.useEffect(() => {
+    if (editingSessionId === null) return
+    if (!snapshot.items.some((item) => item.sessionId === editingSessionId)) {
+      setEditingSessionId(null)
+      setTagDraft('')
+      setTagError(null)
+    }
+  }, [snapshot.items, editingSessionId])
+
+  const closeTagEditor = (sessionId: string): void => {
+    setEditingSessionId(null)
+    setTagDraft('')
+    setTagError(null)
+    const button = tagButtonsRef.current[sessionId]
+    if (button !== null && button !== undefined) {
+      try { button.focus() } catch { /* not in a DOM */ }
+    }
+  }
+  const addTags = (row: LaterRow, raw: string): void => {
+    const parts = raw.split(/[,，]/).map((part) => part.trim()).filter((part) => part.length > 0)
+    if (parts.length === 0) {
+      setTagDraft('')
+      return
+    }
+    const next = [...row.tags]
+    let error: string | null = null
+    for (const part of parts) {
+      let normalized: string
+      try {
+        normalized = normalizeTagText(part)
+      } catch {
+        error = fill(t('tagInvalid'), { max: MAX_TAG_LENGTH })
+        continue
+      }
+      const key = normalized.toLowerCase()
+      if (next.some((tag) => tag.toLowerCase() === key)) continue
+      if (next.length >= MAX_TAGS_PER_SESSION) {
+        error = fill(t('tagTooMany'), { max: MAX_TAGS_PER_SESSION })
+        break
+      }
+      next.push(normalized)
+    }
+    setTagDraft('')
+    setTagError(error)
+    if (next.length !== row.tags.length) void store.setTags(row.sessionId, next)
+  }
+  const removeTag = (row: LaterRow, tag: string): void => {
+    setTagError(null)
+    void store.setTags(row.sessionId, row.tags.filter((candidate) => candidate.toLowerCase() !== tag.toLowerCase()))
+  }
+  const toggleTag = (key: string): void => {
+    setSelectedTags((previous) => {
+      const current = previous.filter((candidate) => tagStats.some((stat) => stat.key === candidate))
+      return current.includes(key) ? current.filter((candidate) => candidate !== key) : [...current, key]
+    })
+  }
+  const clearFilters = (): void => {
+    setQuery('')
+    setSelectedTags([])
+  }
 
   const errorNotice = snapshot.phase === 'error'
     ? h('div', { className: 'dsl-banner dsl-banner-error', role: 'alert' },
@@ -422,8 +566,8 @@ function LaterPanel(props: any): React.ReactNode {
       h('p', { className: 'dsl-empty-title' }, t('noMatches')),
       h('button', {
         type: 'button', className: 'dsl-text-button', style: { marginTop: 10 },
-        onClick: () => setQuery(''),
-      }, t('clearSearch')))
+        onClick: clearFilters,
+      }, t(activeTagKeys.length > 0 ? 'clearFilters' : 'clearSearch')))
   } else {
     body = h('ul', { className: 'dsl-list' }, rows.map((row) => {
       const title = row.title || t('untitled')
@@ -449,42 +593,120 @@ function LaterPanel(props: any): React.ReactNode {
         prefix: t(row.updatedAt !== null ? 'activityPrefix' : 'markedPrefix'),
         time: formatRelative(activityTime, now, lang),
       })
+      const editing = editingSessionId === row.sessionId
+      const tagsFull = row.tags.length >= MAX_TAGS_PER_SESSION
       return h('li', {
         key: row.sessionId,
-        className: `dsl-row${row.archived ? ' is-archived' : ''}${row.missing ? ' is-missing' : ''}`,
+        className: `dsl-row${row.archived ? ' is-archived' : ''}${row.missing ? ' is-missing' : ''}${editing ? ' is-editing' : ''}`,
         title: hint || title,
       },
-      h('button', {
-        // Keep archived/missing rows focusable so keyboard and screen-reader
-        // users can hear why the session cannot be opened; a click explains it.
-        type: 'button', className: 'dsl-row-main', 'aria-disabled': openable ? undefined : 'true',
-        title: hint || fill(t('openLabel'), { title }),
-        onClick: openRow,
-      },
-      h('span', { className: 'dsl-row-glyph', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 18 })),
-      h('span', { className: 'dsl-row-body' },
-        h('span', { className: 'dsl-row-title' }, title),
-        h('span', { className: 'dsl-row-meta' },
-          h('span', { className: 'dsl-workspace' }, row.workspace || t('workspaceUnknown')),
-          h('span', { 'aria-hidden': 'true' }, '·'),
-          h('span', { style: { whiteSpace: 'nowrap' } }, activityLabel),
-          ...chips))),
-      h('span', { className: 'dsl-row-side' },
+      h('div', { className: 'dsl-row-line' },
         h('button', {
-          type: 'button', className: 'dsl-icon-button dsl-remove',
-          title: pending ? t('saving') : t('removeFromLater'),
-          'aria-label': fill(t('removeLabel'), { action: t('removeFromLater'), title }),
-          disabled: pending || snapshot.phase !== 'ready',
-          onClick: () => {
-            void store.setLater(row.sessionId, false).then((ok: boolean) => {
-              if (!ok) return
-              notify(t('unmarkedToast'), true)
-              // The removed row owned the focus; return it to a stable place
-              // inside the panel instead of letting it fall to <body>.
-              try { document.getElementById('dsl-panel-title')?.focus() } catch { /* not in a DOM */ }
-            })
-          },
-        }, h(RemoveGlyph, { size: 14 }))))
+          // Keep archived/missing rows focusable so keyboard and screen-reader
+          // users can hear why the session cannot be opened; a click explains it.
+          type: 'button', className: 'dsl-row-main', 'aria-disabled': openable ? undefined : 'true',
+          title: hint || fill(t('openLabel'), { title }),
+          onClick: openRow,
+        },
+        h('span', { className: 'dsl-row-glyph', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 18 })),
+        h('span', { className: 'dsl-row-body' },
+          h('span', { className: 'dsl-row-title' }, title),
+          h('span', { className: 'dsl-row-meta' },
+            h('span', { className: 'dsl-workspace' }, row.workspace || t('workspaceUnknown')),
+            h('span', { 'aria-hidden': 'true' }, '·'),
+            h('span', { style: { whiteSpace: 'nowrap' } }, activityLabel),
+            ...chips),
+          row.tags.length > 0
+            ? h('span', { className: 'dsl-row-tags' },
+              row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
+                h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
+            : null)),
+        h('span', { className: 'dsl-row-side' },
+          h('button', {
+            type: 'button', className: 'dsl-icon-button dsl-tag-btn',
+            ref: (element: HTMLButtonElement | null) => { tagButtonsRef.current[row.sessionId] = element },
+            title: editing ? t('tagDone') : t('editTags'),
+            'aria-label': fill(t('removeLabel'), { action: t('editTags'), title }),
+            'aria-expanded': editing ? 'true' : 'false',
+            disabled: pending || snapshot.phase !== 'ready',
+            onClick: (event: React.MouseEvent) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (editing) { closeTagEditor(row.sessionId); return }
+              setEditingSessionId(row.sessionId)
+              setTagDraft('')
+              setTagError(null)
+            },
+          }, h(TagGlyph, { size: 15 })),
+          h('button', {
+            type: 'button', className: 'dsl-icon-button dsl-remove',
+            title: pending ? t('saving') : t('removeFromLater'),
+            'aria-label': fill(t('removeLabel'), { action: t('removeFromLater'), title }),
+            disabled: pending || snapshot.phase !== 'ready',
+            onClick: () => {
+              void store.setLater(row.sessionId, false).then((ok: boolean) => {
+                if (!ok) return
+                notify(t('unmarkedToast'), true)
+                // The removed row owned the focus; return it to a stable place
+                // inside the panel instead of letting it fall to <body>.
+                try { document.getElementById('dsl-panel-title')?.focus() } catch { /* not in a DOM */ }
+              })
+            },
+          }, h(RemoveGlyph, { size: 14 })))),
+      editing
+        ? h('div', {
+          className: 'dsl-tag-editor',
+          onClick: (event: React.MouseEvent) => event.stopPropagation(),
+        },
+        row.tags.length > 0
+          ? h('div', { className: 'dsl-tag-editor-chips' },
+            row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag' },
+              h('span', { className: 'dsl-tag-text' }, `#${tag}`),
+              h('button', {
+                type: 'button', className: 'dsl-tag-remove',
+                title: fill(t('tagRemoveLabel'), { tag }),
+                'aria-label': fill(t('tagRemoveLabel'), { tag }),
+                disabled: pending,
+                onClick: (event: React.MouseEvent) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  removeTag(row, tag)
+                },
+              }, '×'))))
+          : null,
+        h('div', { className: 'dsl-tag-input-row' },
+          h('input', {
+            className: 'dsl-tag-input', type: 'text', value: tagDraft,
+            placeholder: tagsFull ? fill(t('tagLimitPlaceholder'), { max: MAX_TAGS_PER_SESSION }) : t('tagAddPlaceholder'),
+            'aria-label': t('tagInputLabel'),
+            disabled: pending || tagsFull,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+              const value = event.target.value
+              if (/[,，]/.test(value)) addTags(row, value)
+              else { setTagDraft(value); setTagError(null) }
+            },
+            onCompositionStart: () => { composingRef.current = true },
+            onCompositionEnd: () => { composingRef.current = false },
+            onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+              if (composingRef.current || event.nativeEvent?.isComposing) return
+              if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+                event.preventDefault()
+                addTags(row, tagDraft)
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                closeTagEditor(row.sessionId)
+              }
+            },
+          }),
+          h('span', { className: 'dsl-tag-count', 'aria-hidden': 'true' }, `${row.tags.length}/${MAX_TAGS_PER_SESSION}`)),
+        h('button', {
+          type: 'button', className: 'dsl-text-button',
+          onClick: () => closeTagEditor(row.sessionId),
+        }, t('tagDone')),
+        tagError !== null
+          ? h('p', { className: 'dsl-tag-error', role: 'alert' }, tagError)
+          : null)
+        : null)
     }))
   }
 
@@ -530,11 +752,30 @@ function LaterPanel(props: any): React.ReactNode {
               placeholder: t('searchPlaceholder'), 'aria-label': t('searchLabel'),
               onChange: (event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value),
             })),
-          query.length > 0
+          filtersActive
             ? h('button', {
               type: 'button', className: 'dsl-text-button',
-              onClick: () => setQuery(''),
-            }, t('clearSearch'))
+              onClick: clearFilters,
+            }, t(activeTagKeys.length > 0 ? 'clearFilters' : 'clearSearch'))
+            : null)
+        : null,
+      total > 0 && tagStats.length > 0
+        ? h('div', { className: 'dsl-tag-filters', role: 'group', 'aria-label': t('tagsFilterLabel') },
+          (tagsExpanded ? tagStats : tagStats.slice(0, 20)).map((stat) => h('button', {
+            key: stat.key,
+            type: 'button',
+            className: 'dsl-tag-filter',
+            'aria-pressed': activeTagKeys.includes(stat.key) ? 'true' : 'false',
+            title: `#${stat.tag}`,
+            onClick: () => toggleTag(stat.key),
+          },
+          h('span', { className: 'dsl-tag-filter-text' }, `#${stat.tag}`),
+          h('span', { className: 'dsl-tag-filter-count' }, String(stat.count)))),
+          tagStats.length > 20
+            ? h('button', {
+              type: 'button', className: 'dsl-text-button',
+              onClick: () => setTagsExpanded((value) => !value),
+            }, t(tagsExpanded ? 'hideAllTags' : 'showAllTags'))
             : null)
         : null,
       errorNotice,
@@ -565,6 +806,7 @@ function remoteApi(host: any): LaterApi {
     getState: () => call('getState'),
     setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later),
     setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled),
+    setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags),
   }
 }
 
@@ -581,6 +823,14 @@ const localSchema = (validate: (value: unknown) => boolean) => ({
 
 const stringSchema = () => localSchema((value) => typeof value === 'string' && value.length > 0)
 const booleanSchema = () => localSchema((value) => typeof value === 'boolean')
+const tagsSchema = () => localSchema((value) => {
+  try {
+    normalizeTagList(value)
+    return true
+  } catch {
+    return false
+  }
+})
 const stateSchema = () => localSchema((value) => {
   try {
     normalizeState(value)
@@ -643,6 +893,18 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('setPinDisabled', 'disabled', booleanSchema),
+      ],
+      result: stateCodec(),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/setTags`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'setTags',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('setTags', 'sessionId', stringSchema),
+        parameter('setTags', 'tags', tagsSchema),
       ],
       result: stateCodec(),
     },

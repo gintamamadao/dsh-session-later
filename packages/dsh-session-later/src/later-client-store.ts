@@ -20,6 +20,7 @@ export interface LaterApi {
   getState(): Promise<unknown>
   setLater(sessionId: string, later: boolean): Promise<unknown>
   setPinDisabled(disabled: boolean): Promise<unknown>
+  setTags(sessionId: string, tags: readonly string[]): Promise<unknown>
 }
 
 export type LaterNotifier = (message: string, ok: boolean) => void
@@ -163,6 +164,31 @@ export class LaterClientStore {
   clearError(): void {
     if (this.snapshot.lastError === null) return
     this.publish({ lastError: null })
+  }
+
+  /** Replace one marked Session's tag list; resolves to whether the Host accepted it. */
+  setTags(sessionId: string, tags: readonly string[]): Promise<boolean> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return Promise.resolve(false)
+    if (!Array.isArray(tags)) return Promise.resolve(false)
+    if (this.api === null) return Promise.resolve(false)
+    if (this.pendingCounts.has(sessionId)) return Promise.resolve(false)
+    const api = this.api
+    this.changePending(sessionId, 1)
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await api.setTags(sessionId, tags))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        const message = errorMessage(error)
+        this.publish({ lastError: message })
+        this.notify(message, false)
+        return false
+      } finally {
+        this.changePending(sessionId, -1)
+      }
+    })
   }
 
   /** Turn native pinning off or back on; persists through the Host. */

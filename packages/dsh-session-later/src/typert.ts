@@ -11,6 +11,7 @@ import { PACKAGE_NAME, REMOTE_NAMESPACE } from './shared.js'
 const itemSchema = () => z.object({
   sessionId: z.string().min(1),
   markedAt: z.number().int().nonnegative(),
+  tags: z.array(z.string().min(1).refine((value) => Array.from(value).length <= 24)).max(5).optional(),
 }).strict()
 
 const stateSchema = () => z.object({
@@ -21,6 +22,9 @@ const stateSchema = () => z.object({
 
 const stringSchema = () => z.string().min(1)
 const booleanSchema = () => z.boolean()
+const tagsSchema = () => z.array(
+  z.string().min(1).refine((value) => Array.from(value).length <= 24),
+).max(100)
 
 const codec = (typeSymbol: string, create: () => unknown) => ({ mode: 'strict' as const, typeSymbol, create })
 
@@ -61,6 +65,16 @@ const remote = createTypertRemoteInfo({
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
+    [`${REMOTE_NAMESPACE}/setTags`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'setTags',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
+        parameter('tags', `${PACKAGE_NAME}#Tags`, tagsSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
   },
 } as any, z)
 
@@ -80,6 +94,7 @@ export const TYPERT = {
         { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState" },
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
+        { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[]): Promise<LaterState>" },
       ],
       types: [
         {
@@ -88,7 +103,11 @@ export const TYPERT = {
         },
         {
           name: 'LaterItem',
-          declaration: 'export interface LaterItem { sessionId: string; markedAt: number }',
+          declaration: 'export interface LaterItem { sessionId: string; markedAt: number; tags?: string[] }',
+        },
+        {
+          name: 'Tags',
+          declaration: 'export type Tags = string[]',
         },
       ],
     }],

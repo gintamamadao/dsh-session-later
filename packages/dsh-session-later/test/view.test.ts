@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { basename, buildRows, filterRows, formatRelative } from '../src/view.js'
+import { basename, buildRows, collectTags, filterRows, formatRelative } from '../src/view.js'
 
 const items = [
   { sessionId: 'a', markedAt: 100 },
@@ -140,5 +140,54 @@ describe('formatRelative and basename', () => {
     expect(basename('C:\\Users\\me\\docs')).toBe('docs')
     expect(basename('')).toBe('')
     expect(basename(undefined)).toBe('')
+  })
+})
+
+describe('tags in the view model', () => {
+  const taggedItems = [
+    { sessionId: 'a', markedAt: 100, tags: ['工作', 'Deep Work'] },
+    { sessionId: 'b', markedAt: 200, tags: ['工作'] },
+    { sessionId: 'c', markedAt: 300, tags: ['个人'] },
+  ]
+
+  it('exposes tags on rows and defaults old items to an empty list', () => {
+    const rows = buildRows(taggedItems, sessions, workspaces, undefined)
+    expect(rows.find((row) => row.sessionId === 'a')?.tags).toEqual(['工作', 'Deep Work'])
+    expect(buildRows([{ sessionId: 'a', markedAt: 1 }], sessions, workspaces, undefined)[0].tags).toEqual([])
+  })
+
+  it('collects tags case-insensitively with counts, ordered by count then name', () => {
+    const rows = buildRows([
+      { sessionId: 'a', markedAt: 1, tags: ['工作', 'Deep Work'] },
+      { sessionId: 'b', markedAt: 2, tags: ['工作', 'Deep Work', '个人'] },
+      { sessionId: 'c', markedAt: 3, tags: ['工作'] },
+    ], sessions, workspaces, undefined)
+    expect(collectTags(rows)).toEqual([
+      { key: '工作', tag: '工作', count: 3 },
+      { key: 'deep work', tag: 'Deep Work', count: 2 },
+      { key: '个人', tag: '个人', count: 1 },
+    ])
+    const mixed = buildRows([
+      { sessionId: 'a', markedAt: 1, tags: ['Deep Work'] },
+      { sessionId: 'b', markedAt: 2, tags: ['deep work', 'personal'] },
+    ], sessions, workspaces, undefined)
+    // The display spelling is the first one encountered in row order (b is more recent).
+    expect(collectTags(mixed)).toEqual([
+      { key: 'deep work', tag: 'deep work', count: 2 },
+      { key: 'personal', tag: 'personal', count: 1 },
+    ])
+  })
+
+  it('searches tag text and applies selected tags as a case-insensitive AND filter', () => {
+    const rows = buildRows(taggedItems, sessions, workspaces, undefined)
+    expect(filterRows(rows, 'deep').map((row) => row.sessionId)).toEqual(['a'])
+    expect(filterRows(rows, '', ['工作']).map((row) => row.sessionId).sort()).toEqual(['a', 'b'])
+    expect(filterRows(rows, '', ['工作', 'deep work']).map((row) => row.sessionId)).toEqual(['a'])
+    expect(filterRows(rows, '', ['DEEP WORK']).map((row) => row.sessionId)).toEqual(['a'])
+    expect(filterRows(rows, '', ['工作', '个人'])).toEqual([])
+    expect(filterRows(rows, 'beta', ['工作']).map((row) => row.sessionId)).toEqual(['b'])
+    const copy = filterRows(rows, '')
+    expect(copy).not.toBe(rows)
+    expect(copy.map((row) => row.sessionId)).toEqual(rows.map((row) => row.sessionId))
   })
 })

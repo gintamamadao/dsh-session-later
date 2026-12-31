@@ -100,6 +100,22 @@ describe('Host service in a real Cordis context', () => {
     await fiber2.dispose()
   })
 
+  it('exposes setTags and persists normalized tags on a marked session', async () => {
+    const first = createHost()
+    const fiber = first.ctx.plugin({ name: 'host-test-tags', apply })
+    await settle()
+    const service = first.ctx.get('sessionLater') as any
+    expect(typeof service.setTags).toBe('function')
+    await service.setLater('session-tags', true)
+    const tagged = await service.setTags('session-tags', [' 工作 ', '#等待', '工作'])
+    expect(tagged.items[0].tags).toEqual(['工作', '等待'])
+    expect(first.read()).toMatchObject({ items: [{ sessionId: 'session-tags', tags: ['工作', '等待'] }] })
+    await expect(service.setTags('unknown', ['x'])).rejects.toThrow('未标记为稍后')
+    await expect(service.setTags('session-tags', ['1', '2', '3', '4', '5', '6'])).rejects.toThrow('最多 5 个标签')
+    await fiber.dispose()
+    await settle()
+  })
+
   it('reads marks back after a Host restart', async () => {
     const first = createHost()
     const fiber = first.ctx.plugin({ name: 'host-test-1', apply })
