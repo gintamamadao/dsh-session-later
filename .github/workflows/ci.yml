@@ -20,4 +20,21 @@ jobs:
       - run: pnpm test
       - name: Verify package contents
         working-directory: packages/dsh-session-later
-        run: npm pack --dry-run
+        run: |
+          npm pack --dry-run --json > /tmp/session-later-pack.json
+          node --input-type=module -e "
+          import fs from 'node:fs';
+          const lines = fs.readFileSync('/tmp/session-later-pack.json', 'utf8').split('\n');
+          const start = lines.findIndex((line) => line.trim() === '[');
+          if (start < 0) throw new Error('npm pack --json produced no JSON document');
+          const [pack] = JSON.parse(lines.slice(start).join('\n'));
+          const files = pack.files.map((file) => file.path).sort();
+          const required = ['package.json', 'cordis.patch.yml', 'icon.svg', 'README.md', 'GUIDE.md', 'ARCHITECTURE.md', 'UPGRADE-CHECKLIST.md', 'CHANGELOG.md', 'LICENSE', 'locale/en.json', 'locale/zh.json'];
+          const bad = files.filter((file) => !(file.startsWith('dist/') && file.endsWith('.js')) && !required.includes(file));
+          const missing = required.filter((file) => !files.includes(file));
+          if (bad.length > 0 || missing.length > 0 || files.some((file) => file.startsWith('src/') || file.startsWith('test/'))) {
+            console.error('unexpected pack contents', { bad, missing, files });
+            process.exit(1);
+          }
+          console.log('pack contents OK:', files.length, 'files');
+          "

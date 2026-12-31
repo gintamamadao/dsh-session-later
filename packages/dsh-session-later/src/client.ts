@@ -29,13 +29,13 @@ import {
 } from './later-client-store.js'
 import { DICT, type Lang, type Translate } from './client-dict.js'
 import { BookmarkMenuIcon } from './client-glyphs.js'
+import { LaterPanel } from './client-panel.js'
 import {
-  LaterPanel,
   LaterPanelIcon,
   LaterPanelTrailing,
   LaterRowAction,
   LaterTrailing,
-} from './client-panel.js'
+} from './client-widgets.js'
 
 const h = React.createElement
 const NS = REMOTE_NAMESPACE
@@ -144,7 +144,7 @@ const parameter = (method: string, name: string, schema: () => { safeParse(value
 
 const stateCodec = () => strictCodec(`${PACKAGE_NAME}#LaterState`, stateSchema, true)
 
-const contribution = {
+export const contribution = {
   package: PACKAGE_NAME,
   descriptors: [
     {

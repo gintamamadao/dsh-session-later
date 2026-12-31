@@ -79,6 +79,7 @@ export const PANEL_CSS = `
 .dsl-tag-suggest:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .dsl-tag-suggest:disabled { opacity: .45; cursor: default; }
 .dsl-tag-suggest:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsl-tag-manager-toggle { margin-top: 10px; display: flex; align-items: center; }
 .dsl-tag-manager { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 6px; }
 .dsl-tag-manager-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; min-width: 0; }
 .dsl-tag-manager-name { min-width: 0; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-brand-primary); }

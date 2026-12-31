@@ -1,4 +1,8 @@
-import { sanitizeSummaryDraft } from './shared.js'
+import {
+  SUMMARY_MESSAGE_CHARS,
+  SUMMARY_MESSAGE_COUNT,
+  sanitizeSummaryDraft,
+} from './shared.js'
 
 /**
  * Host-side helper that turns the FIRST SIX owner/assistant messages of one
@@ -9,8 +13,6 @@ import { sanitizeSummaryDraft } from './shared.js'
  * they leave the Host.
  */
 
-export const SUMMARY_MESSAGE_COUNT = 6
-export const SUMMARY_MESSAGE_CHARS = 1200
 export const SUMMARY_PROMPT_SYSTEM = [
   '你是会话摘要助手。下面给出的是一次会话开头的若干条消息（长消息已截断）。',
   '请用简洁的中文写一段 1–3 句、不超过 80 字的摘要，',

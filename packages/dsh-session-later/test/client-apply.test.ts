@@ -105,36 +105,40 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
     async renameTag(from: string, to: string) {
       calls.push(`renameTag:${from}:${to}`)
       const key = from.trim().toLowerCase()
+      const renameList = (list: any[]) => list.map((item: any) => {
+        if (!Array.isArray(item.tags) || !item.tags.some((tag: string) => tag.toLowerCase() === key)) return item
+        const next: string[] = []
+        const seen = new Set<string>()
+        for (const tag of item.tags) {
+          const replacement = tag.toLowerCase() === key ? to.trim() : tag
+          const lower = replacement.toLowerCase()
+          if (seen.has(lower)) continue
+          seen.add(lower)
+          next.push(replacement)
+        }
+        const { tags: _old, ...rest } = item
+        return next.length > 0 ? { ...rest, tags: next } : rest
+      })
       hostState = {
         ...hostState,
-        items: hostState.items.map((item: any) => {
-          if (!Array.isArray(item.tags) || !item.tags.some((tag: string) => tag.toLowerCase() === key)) return item
-          const next: string[] = []
-          const seen = new Set<string>()
-          for (const tag of item.tags) {
-            const replacement = tag.toLowerCase() === key ? to.trim() : tag
-            const lower = replacement.toLowerCase()
-            if (seen.has(lower)) continue
-            seen.add(lower)
-            next.push(replacement)
-          }
-          const { tags: _old, ...rest } = item
-          return next.length > 0 ? { ...rest, tags: next } : rest
-        }),
+        items: renameList(hostState.items),
+        ...(hostState.removed ? { removed: renameList(hostState.removed) } : {}),
       }
       return { ok: true, value: structuredClone(hostState) }
     },
     async deleteTag(tag: string) {
       calls.push(`deleteTag:${tag}`)
       const key = tag.trim().toLowerCase()
+      const deleteList = (list: any[]) => list.map((item: any) => {
+        if (!Array.isArray(item.tags) || !item.tags.some((candidate: string) => candidate.toLowerCase() === key)) return item
+        const next = item.tags.filter((candidate: string) => candidate.toLowerCase() !== key)
+        const { tags: _old, ...rest } = item
+        return next.length > 0 ? { ...rest, tags: next } : rest
+      })
       hostState = {
         ...hostState,
-        items: hostState.items.map((item: any) => {
-          if (!Array.isArray(item.tags) || !item.tags.some((candidate: string) => candidate.toLowerCase() === key)) return item
-          const next = item.tags.filter((candidate: string) => candidate.toLowerCase() !== key)
-          const { tags: _old, ...rest } = item
-          return next.length > 0 ? { ...rest, tags: next } : rest
-        }),
+        items: deleteList(hostState.items),
+        ...(hostState.removed ? { removed: deleteList(hostState.removed) } : {}),
       }
       return { ok: true, value: structuredClone(hostState) }
     },
@@ -380,14 +384,14 @@ async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
 async function pressKey(target: HTMLElement, init: KeyboardEventInit): Promise<void> {
   await act(async () => {
     target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
 async function clickElement(target: Element): Promise<void> {
   await act(async () => {
     ;(target as HTMLElement).click()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
 
@@ -552,7 +556,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
 
     await act(async () => {
       switchButton.click()
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.calls).toContain('setPinDisabled:true')
     expect(container.querySelector('button[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
@@ -566,7 +570,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     // public API; if it pins again while the switch is on, the watcher undoes it.
     await act(async () => {
       harness.pinSession('pinned-c')
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.unpinCalls).toContain('pinned-c')
     expect(harness.workspacesState.pinnedSessionIds).toEqual([])
@@ -577,7 +581,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const buttonOff = container.querySelector('button[role="switch"]') as HTMLButtonElement
     await act(async () => {
       buttonOff.click()
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.calls).toContain('setPinDisabled:false')
     expect(container.querySelector('button[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
@@ -643,7 +647,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const click = async () => {
       await act(async () => {
         (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-        await new Promise((resolve) => setTimeout(resolve, 60))
+        await new Promise((resolve) => setTimeout(resolve, 0))
       })
     }
     await click()
@@ -652,7 +656,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(harness.unpinCalls).toEqual(['pinned-a'])
     expect(harness.notifications).toContainEqual(['取消置顶失败: unpin denied', false])
     // No hot loop: a pass that makes no progress stops and waits for a new event.
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(harness.unpinCalls).toEqual(['pinned-a'])
 
     harness.setUnpinShouldFail(false)
@@ -679,16 +683,16 @@ describe('built Client bundle against a DSH-shaped context', () => {
     harness.setUnpinGate(gate.promise)
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-      await new Promise((resolve) => setTimeout(resolve, 30))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.unpinCalls).toEqual(['pinned-a'])
     // A new pin arrives mid-pass (or the snapshot changes under us).
     await act(async () => {
       harness.pinSession('pinned-b')
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     harness.setUnpinGate(null)
-    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 80)) })
+    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.unpinCalls).toEqual(['pinned-a', 'pinned-b'])
     expect(harness.workspacesState.pinnedSessionIds).toEqual([])
     expect(harness.notifications).toContainEqual(['置顶已关闭，已自动取消置顶', true])
@@ -710,21 +714,21 @@ describe('built Client bundle against a DSH-shaped context', () => {
     harness.setUnpinGate(gate.promise)
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-      await new Promise((resolve) => setTimeout(resolve, 30))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.unpinCalls).toEqual(['pinned-a'])
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click() // off while RPC in flight
-      await new Promise((resolve) => setTimeout(resolve, 30))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.hostState.pinDisabled).toBeUndefined()
     expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
     harness.setUnpinGate(null)
-    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 60)) })
+    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)) })
     // The already-issued RPC may still complete, but no follow-up unpin is sent.
     await act(async () => {
       harness.pinSession('pinned-b')
-      await new Promise((resolve) => setTimeout(resolve, 60))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.unpinCalls).toEqual(['pinned-a'])
     expect(harness.workspacesState.pinnedSessionIds).toContain('pinned-b')
@@ -732,14 +736,14 @@ describe('built Client bundle against a DSH-shaped context', () => {
     // Second cycle: the blocker can be installed again and removed again.
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-      await new Promise((resolve) => setTimeout(resolve, 80))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.hostState.pinDisabled).toBe(true)
     expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).toBeNull()
     expect(harness.workspacesState.pinnedSessionIds).toEqual([])
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-      await new Promise((resolve) => setTimeout(resolve, 60))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
     await act(async () => { root.unmount() })
@@ -759,7 +763,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
     await act(async () => {
       (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
-      await new Promise((resolve) => setTimeout(resolve, 80))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(harness.hostState.pinDisabled).toBe(true)
     expect(harness.notifications).toContainEqual(['置顶策略未能完全生效，请检查 DSH 版本兼容性', false])
@@ -1085,7 +1089,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const bulkInput = container.querySelector<HTMLInputElement>('.dsl-bulk-input')!
     await typeInto(bulkInput, '批量')
     await pressKey(bulkInput, { key: 'Enter' })
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.hostState.items.map((item: any) => item.tags)).toEqual([['批量'], ['批量']])
     expect(container.querySelector('.dsl-bulk-count')!.textContent).toBe('已选 2 项')
 
@@ -1132,7 +1136,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const renameInput = container.querySelector<HTMLInputElement>('.dsl-tag-manager-input')!
     await typeInto(renameInput, '项目')
     await pressKey(renameInput, { key: 'Enter' })
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.hostState.items.find((item: any) => item.sessionId === 's1').tags).toEqual(['项目', '等待'])
     expect(harness.hostState.items.find((item: any) => item.sessionId === 's2').tags).toEqual(['项目'])
     expect(harness.calls).toContain('renameTag:工作:项目')
@@ -1142,7 +1146,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(buttonWithText(managerRow('#等待'), '确认删除')).toBeTruthy()
     expect(harness.hostState.items.find((item: any) => item.sessionId === 's1').tags).toEqual(['项目', '等待'])
     await clickElement(buttonWithText(managerRow('#等待'), '确认删除'))
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.hostState.items.find((item: any) => item.sessionId === 's1').tags).toEqual(['项目'])
     expect(harness.calls).toContain('deleteTag:等待')
     expect(Array.from(container.querySelectorAll('.dsl-tag-manager-name')).some((element) => element.textContent === '#等待')).toBe(false)
@@ -1172,7 +1176,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     harness.setUnpinShouldFail(false)
     await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('.dsl-pin-retry button'))
       .find((button) => button.textContent === '重试取消置顶')!)
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.workspacesState.pinnedSessionIds).toEqual([])
     // The harness's useWorkspaces is not reactive, so force one more panel render.
     await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
@@ -1231,7 +1235,10 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const summaryButton = container.querySelector<HTMLButtonElement>('.dsl-summary-btn')!
     expect(summaryButton.textContent).toBe('生成简介')
     await clickElement(summaryButton)
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
+    expect(harness.calls).not.toContain('summarize:s1')
+    expect(container.querySelector<HTMLButtonElement>('.dsl-summary-btn')!.textContent).toBe('确认发送给当前模型')
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-summary-btn')!)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.calls).toContain('summarize:s1')
     expect(harness.calls).toContain('setSummary:s1:这是一段生成的简介')
     expect(harness.hostState.items[0].summary).toBe('这是一段生成的简介')
@@ -1261,7 +1268,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(container.textContent).not.toContain('已跳过 2 处损坏数据')
     await act(async () => {
       window.dispatchEvent(new Event('focus'))
-      await new Promise((resolve) => setTimeout(resolve, 80))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(container.textContent).not.toContain('已跳过 2 处损坏数据')
 
@@ -1324,7 +1331,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true })
     await act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }))
-      await new Promise((resolve) => setTimeout(resolve, 120))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(container.textContent).toContain('将导入「later.json」：新增 1 条，跳过 0 条（已存在）')
     expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1'])
@@ -1332,7 +1339,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
       .find((button) => button.textContent === '合并导入')!
     expect(mergeButton).toBeTruthy()
     await clickElement(mergeButton)
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1', 's2'])
     expect(harness.hostState.pinDisabled).toBe(true)
     expect(harness.notifications).toContainEqual(['已导入（新增 1 条）', true])
@@ -1459,7 +1466,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true })
     await act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }))
-      await new Promise((resolve) => setTimeout(resolve, 120))
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
     expect(container.textContent).toContain('将导入「replace.json」：新增 1 条，跳过 0 条（已存在）')
     const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
@@ -1468,7 +1475,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(buttonWithText('确认替换全部（1 条）')).toBeTruthy()
     expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1'])
     await clickElement(buttonWithText('确认替换全部（1 条）'))
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s3'])
     expect(harness.hostState.pinDisabled).toBe(true)
     expect(harness.notifications).toContainEqual(['已替换为导入数据（1 条）', true])
@@ -1476,6 +1483,101 @@ describe('built Client bundle against a DSH-shaped context', () => {
     await act(async () => { root.unmount() })
     container.remove()
     await harness.disposeAll()
+  })
+
+  it('manages tags that only exist on recently removed entries', async () => {
+    const { exports } = await loadBundle()
+    const now = Date.now()
+    const harness = createHarness(
+      [{ sessionId: 's1', markedAt: 300, tags: ['活跃标签'] }],
+      { removed: [{ sessionId: 's2', markedAt: 200, tags: ['仅回收站'], removedAt: now }] },
+    )
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const buttonWithText = (scope: ParentNode, text: string) => Array.from(scope.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === text)!
+    await clickElement(buttonWithText(container, '管理标签'))
+    const managerRow = (name: string) => Array.from(container.querySelectorAll('.dsl-tag-manager-row'))
+      .find((row) => row.querySelector('.dsl-tag-manager-name')?.textContent === name)!
+    expect(managerRow('#仅回收站')).toBeTruthy()
+    expect(managerRow('#仅回收站').textContent).toContain('活跃 0 · 最近移出 1')
+
+    await clickElement(buttonWithText(managerRow('#仅回收站'), '重命名'))
+    const input = container.querySelector<HTMLInputElement>('.dsl-tag-manager-input')!
+    await typeInto(input, '改过的回收站标签')
+    await pressKey(input, { key: 'Enter' })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(harness.hostState.removed[0].tags).toEqual(['改过的回收站标签'])
+    expect(Array.from(container.querySelectorAll('.dsl-tag-manager-name')).some((el) => el.textContent === '#改过的回收站标签')).toBe(true)
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('restores or permanently deletes selected recycle-bin entries in bulk', async () => {
+    const { exports } = await loadBundle()
+    const now = Date.now()
+    const harness = createHarness([], { removed: [
+      { sessionId: 's1', markedAt: 300, tags: ['一'], removedAt: now },
+      { sessionId: 's2', markedAt: 200, tags: ['二'], removedAt: now - 10 },
+      { sessionId: 's3', markedAt: 100, tags: ['三'], removedAt: now - 20 },
+    ] })
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === text)!
+    await clickElement(buttonWithText('最近移出（3）'))
+    const boxes = container.querySelectorAll<HTMLInputElement>('.dsl-removed-row .dsl-row-check input')
+    expect(boxes.length).toBe(3)
+    await clickElement(boxes[0])
+    await clickElement(boxes[1])
+    expect(container.textContent).toContain('已选 2 项')
+    await clickElement(buttonWithText('恢复所选'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(harness.hostState.items).toHaveLength(2)
+    expect(harness.hostState.removed).toHaveLength(1)
+    expect(harness.hostState.items.map((item: any) => item.tags[0]).sort()).toEqual(['一', '二'])
+    expect(harness.notifications).toContainEqual(['已恢复 2 项', true])
+
+    const lastBox = container.querySelector<HTMLInputElement>('.dsl-removed-row .dsl-row-check input')!
+    await clickElement(lastBox)
+    await clickElement(buttonWithText('永久删除所选'))
+    expect(buttonWithText('确认永久删除 1 项')).toBeTruthy()
+    await clickElement(buttonWithText('确认永久删除 1 项'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(harness.hostState.removed ?? []).toHaveLength(0)
+    expect(harness.notifications).toContainEqual(['已永久删除 1 项', true])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('keeps every Client descriptor aligned with the Host TYPERT invocation', async () => {
+    const { exports } = await loadBundle()
+    const { TYPERT } = await import('../dist/typert.js')
+    const host = TYPERT.invocations as any[]
+    const client = exports.contribution.descriptors as any[]
+    const strip = (id: string) => id.replace(/^dsh-session-later#/, '')
+    expect(client.map((descriptor: any) => descriptor.id)).toEqual(host.map((invocation: any) => strip(invocation.id)))
+    for (const invocation of host) {
+      const descriptor = client.find((candidate: any) => candidate.id === strip(invocation.id))
+      expect(descriptor).toBeTruthy()
+      expect(descriptor.method).toBe(invocation.method)
+      expect(descriptor.parameters.map((p: any) => p.wire ?? p.name))
+        .toEqual(invocation.parameters.map((p: any) => p.wire ?? p.name))
+    }
   })
 
 })

@@ -2,7 +2,7 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.6.0`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.7.0`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界
@@ -36,7 +36,7 @@ Client（浏览器 / React）
 
 | 文件 | 职责 |
 |---|---|
-| `src/shared.ts` | 常量（`HOST_API_VERSION`、标签上限）、`LaterState`/`LaterItem`、`normalizeState`、标签规范化、`sameState` |
+| `src/shared.ts` | 常量（`HOST_API_VERSION`、标签上限、简介 / 摘要消息 / 保留期 / 导入大小上限）、`LaterState`/`LaterItem`、`normalizeState`、标签 / 简介规范化、`sameState`、`planImport` |
 | `src/store.ts` | JSON KV 打开 / 部分恢复 / 备份 / 串行写入 / 关闭；`setLater`（软删除与恢复）、`setPinDisabled`、`setTags`、`setSummary`、`renameTag`、`deleteTag`、`importState`（合并 / 替换）、`deleteRemoved`、`clearRemoved`、`pruneExpired` |
 | `src/index.ts` | `SessionLaterService`（`Service.init` 打开存储、十一个 Remote 方法、每小时 `pruneExpired`、卸载时清理定时器并 `close`）与 `./typert` 标记 |
 | `src/typert.ts` | Host Remote 描述符与 zod codec（`TYPERT`） |
@@ -44,7 +44,10 @@ Client（浏览器 / React）
 | `src/later-client-store.ts` | `LaterClientSnapshot`、`LaterApi`、串行队列、`refresh` / `setLater` / `setPinDisabled` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState` |
 | `src/view.ts` | 纯函数：`buildRows`（含简介与 `removedAt`）、`collectTags`、`filterRows`（搜索 + 标签 AND + 未加标签）、`formatRelative`、`basename` |
 | `src/client.ts` | Client 入口：locale、Remote 挂载与版本握手、插槽与菜单、置顶策略、`apply` / 清理 |
-| `src/client-panel.ts` | 面板与行组件：标签编辑 / 联想 / 筛选 / 管理、批量栏、置顶重试 |
+| `src/client-panel.ts` | 面板主组件：标签编辑 / 联想 / 筛选 / 管理、批量栏、简介编辑、置顶重试 |
+| `src/client-widgets.ts` | 行内书签按钮、行尾徽标、侧栏入口与数量角标 |
+| `src/client-data-actions.ts` | 导出 JSON 与导入文件选择 / 预览 / 合并或替换 |
+| `src/client-removed.ts` | 最近移出区：搜索筛选、恢复 / 永久删除 / 清空、多选批量操作 |
 | `src/client-glyphs.ts` / `client-styles.ts` / `client-dict.ts` | 自绘图标与 chip、`PANEL_CSS`、中英文字典与 `fill` |
 | `test/*.test.ts` | 见第 11 节 |
 
@@ -211,7 +214,9 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 - **标签编辑**：回车 / `,` / `，` 提交；支持粘贴多个标签；显示 `2/5` 计数，满 5 个禁用输入；用 `compositionstart/end` + `isComposing` 保护中文输入法；Esc /「完成」收起并还原焦点到标签按钮；编辑区不是行主按钮的子元素，行被移除时自动收起；联想只列该会话未使用的已有标签，并按输入过滤。
 - **标签筛选与管理**：标签栏包含「未加标签」、标签（使用数降序、大小写不敏感合并）、展开全部（>20）与「管理标签」；多选 AND、与搜索 AND、「未加标签」与具体标签互斥；陈旧选择自动清理；管理区支持重命名 / 删除（删除二次确认），走 Host 全局原子操作。
 - **多选与批量**：每行复选框；批量栏显示已选数、批量加标签（5 个上限预检，任一超限整批不执行）、二次确认移出所选、清除选择；消失的行自动移出选择。
-- **简介**：点击行右侧按钮触发 `store.summarize(id)`；请求期间 `summarizing` 集合包含该 id，按钮显示「正在生成简介…」并禁用；成功后显示简介并把按钮改为「重新生成简介」，失败保留旧简介并走 `lastError` / Toast；生成不改变标签，标签修改不改变简介。点「编辑简介」展开行内编辑框，可保存（1–300 字）或清除；失效行禁用生成按钮。
+- **简介**：本页首次点击行右侧按钮时先进入确认态「确认发送给当前模型」并说明将读取前 6 条片段；再次点击才触发 `store.summarize(id)`（确认后本页后续生成不再询问）。请求期间 `summarizing` 集合包含该 id，按钮显示「正在生成简介…」并禁用；成功后显示简介并把按钮改为「重新生成简介」，失败保留旧简介并走 `lastError` / Toast；生成不改变标签，标签修改不改变简介。点「编辑简介」展开行内编辑框，可保存（1–300 字）或清除；失效行禁用生成按钮。
+- **标签管理**：`managerStats` 合并活跃与 `removed` 行的标签并显示「活跃 N · 最近移出 M」计数；管理区的重命名 / 删除同时影响回收站（Host 全局操作），筛选栏仍只统计活跃条目。
+- **回收站批量**：`RemovedSection` 复选多行后可「恢复所选」（`Promise.all(setLater(id,true))`）或「永久删除所选」（逐条 `deleteRemoved`，需二次确认；Store 的 `removedPending` 单飞）；搜索 / 标签筛选同样作用于此处。
 - **撤销与回收站**：单条移出成功后出现可关闭的「已移出「标题」」提示，点「撤销」调用 `setLater(id, true)`；回收站的永久删除 / 清空需二次确认，由 `removedPending` 单飞；空态在回收站非空时显示「查看最近移出（N）」入口。
 - **搜索**：匹配标题、工作区、标签与简介。
 
@@ -355,7 +360,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | `test/host-service.test.ts`（10） | 真实 Cordis Host：激活、十一个方法、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery` |
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setPinDisabled` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态 |
-| `test/client-apply.test.ts`（28） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、置顶开关与重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、生成简介、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换 |
+| `test/client-apply.test.ts`（31） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、置顶开关与重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、Client/Host descriptor 一致性 |
 | `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、11 个 descriptor、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。
