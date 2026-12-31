@@ -2,7 +2,7 @@
 
 每次升级 DSH 或插件后按此回归，约 5 分钟。操作说明见 [GUIDE.md](./GUIDE.md)，设计与依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
-- 基线：DSH `0.4.0-rc.2`，插件 `0.8.3`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
+- 基线：DSH `0.4.0-rc.2`，插件 `0.8.4`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
 - 升级前记录：旧 / 新 DSH 版本、插件版本 / 提交、profile 安装方式（本地 `link:` 或 npm）；保留可回退版本
 
 ## 1. 自动检查
@@ -33,7 +33,7 @@ pnpm test
 ## 2. 加载与插槽
 
 - [ ] 插件管理器：`include:dsh-session-later` 为 `enabled: true`、`fiberPhase: "active"`；重载 / 安装结果为 `applied`，无相关 warning
-- [ ] **插件** 页显示「稍后」、版本 `0.8.3`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
+- [ ] **插件** 页显示「稍后」、版本 `0.8.4`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
 - [ ] `cordis_inspect` 的 `Slots.listSubTree`：
   - `sidebar.workspaces.session.row.action`：`session-later`（order 150）active；原生 `pin`（order 200, priority 0）之上有我们的 `pin` 占位器（order 200, priority −1，渲染 `null`）；无开关，始终生效
   - `sidebar.session.row.trailing`：`session-later-marker`（35）active
@@ -176,7 +176,7 @@ pnpm test
 - [ ] Host：`exports['./typert']` 的 `TYPERT` 有 10 个 invocation；`SessionLaterService` 继承 `TypertRemoteService` 并注册 `Remote` 标记；`static inject = ['storage', 'storage.backend.json', 'typert']`；Host 每小时执行一次 `pruneExpired`
 - [ ] 存储：`kv.open({ name:'session_later', version:1, tables:[], hasGlobal:true })`、`loadAll()`、`setGlobal()`、`close()` 可用；`kv.open` 可再开 `session_later_backup_<time>_<rand>` 单元写备份；状态模型 `version:1`、可选 `tags`/`summary`/`removed`
 - [ ] 摘要依赖（可选服务）：`ctx.get('sessionQuery').readSurface(sessionId)` 返回当前表面 `events`；`ctx.get('sessions').get(id).deriveMessages()` 可作回退；`ctx.get('agentDefaultModel').currentSelection()` 返回 `{ provider, model }`；`ctx.get('llm').prepareCall(config, signal)` 与 `call.stream(options)` 可用；缺失时仅简介功能报错，不影响其它入口
-- [ ] 依赖精确版本与 DSH 匹配（`cordis@4.3.0`、`dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`）；React 仍是 Client 唯一 external；`package.json` 的 `exports` / `dsh.bundle.patch` / `dsh.client` 字段仍被识别
+- [ ] 依赖声明边界：宿主提供的 `@deepseek-ai/cordis` 在 `peerDependencies`（`^4.3.0`）且不在 `dependencies`；运行时解析到宿主副本，`devDependencies` 锁定 `4.3.0` 只用于构建 / 类型检查 / 测试；`dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6` 仍精确锁定在 `dependencies`；React 仍是 Client 唯一 external；`package.json` 的 `exports` / `dsh.bundle.patch` / `dsh.client` 字段仍被识别
 - [ ] 主题 token 未更名；`ctx.effect` 等清理语义未变，卸载 / HMR 后插槽、菜单、Remote、监听与 locale 全部释放
 - [ ] 只有新增方法、改变已有方法的参数 / 结果形状、或移除仍在被调用的方法时才需要完全退出并重开 DSH 刷新 Typert 清单缓存；仅 Host 实现 / Client UI 更新、或移除新 Client 不再调用的旧方法（如 0.8.0）应在 HMR 下热更新生效；`engines.dsh` 与本文基线同步更新
 - [ ] `0.5.0 → 0.6.0` 新增 Remote 与参数，仍需**完全退出并重开 DSH** 才能刷新 Typert 描述符。`0.6.0` 之后 Client / Host 改为兼容区间 + 协商 `version`：`0.7.0 → 0.8.0` 在启用 HMR 时可直接热更新（新 Client 不调用被删的 `setPinDisabled`，共同方法都保留），无需重启 DSH；旧页面在兼容方法上仍可工作。`0.8.1 → 0.8.2` 修正 Typert 的 summary schema（300 → 2000），虽然方法集合不变，但 schema 约束变化同样被进程内 manifest 缓存；更新后必须**完全退出并重开 DSH** 才能保存 301–2000 字简介
@@ -201,7 +201,7 @@ pnpm test
 | 图标仍为时钟 | 旧 bundle / 缓存；确认含 `session-later.bookmark`，刷新或重装 |
 | 存储损坏后不加载 | 有意的保护：停止 DSH，备份后修正或删除 `session_later.json` 再重启 |
 | HMR 后消失 / 重复注册 | 页面同步错误；`ctx.effect` 清理器、locale 回退是否生效；必要时刷新 / 重启 |
-| 行内置顶图标仍在 | 确认插件已启用且为 `0.8.3` 构建；查 `pin` 占位器（`id:'pin', order:200, priority:-1`）是否注册、原生 `pin` 是否仍为 priority 0；查看 console 是否 `slot unavailable` 警告；无开关 |
+| 行内置顶图标仍在 | 确认插件已启用且为 `0.8.4` 构建；查 `pin` 占位器（`id:'pin', order:200, priority:-1`）是否注册、原生 `pin` 是否仍为 priority 0；查看 console 是否 `slot unavailable` 警告；无开关 |
 | 会话菜单置顶不生效 / 被撤销 | 插件不调用置顶接口；确认是否仍加载旧版（如 0.7.0）或其它插件行为，必要时完全重启 DSH |
 | 标签按钮不可用 / 保存失败 | `phase` 是否 `ready`；是否 `pending`；Host 是否已重载含新 Remote；看 Toast（字符限制、上限、未标记会话）；确认会话仍在「稍后」 |
 | 标签筛选结果不对 | 多选标签 AND、与搜索 AND；「未加标签」互斥；已不存在标签被忽略；是否被旧窗口写丢 `tags` |

@@ -2,7 +2,7 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.3`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.4`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界
@@ -271,7 +271,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 
 | 依赖 | 用途 / 关键契约 | 证据 |
 |---|---|---|
-| `@deepseek-ai/cordis@4.3.0` | `Service`、`static inject`、`Service.init`、`ctx.effect`、`ctx.plugin`、`ctx.get` | `test/host-service.test.ts` 真实 Cordis 上下文 |
+| `@deepseek-ai/cordis`（宿主提供，peer `^4.3.0`；dev `4.3.0`） | `Service`、`static inject`、`Service.init`、`ctx.effect`、`ctx.plugin`、`ctx.get` | `test/host-service.test.ts` 真实 Cordis 上下文 |
 | `@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2` | `TypertRemoteService`、`Remote` 标记、`createTypertRemoteInfo`（`./remote-info`）、descriptor 形状 | `TYPERT` 10 个方法断言 + 实机 Remote |
 | `zod@4.6.6` | Host schema（`src/typert.ts`） | 构建与 Host 测试 |
 | React（DSH 客户端提供） | `h = React.createElement`；bundle 只 external `react` | `test/artifacts.test.ts`、jsdom |
@@ -310,7 +310,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 
 ### 9.3 版本锁定
 
-- 运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；`pnpm-lock.yaml` 为唯一锁文件。
+- 依赖边界：`@deepseek-ai/cordis` 只声明在 `peerDependencies`（`^4.3.0`），运行时由 DSH 的 profile resolver 路由到宿主副本；`devDependencies` 精确锁定 `4.3.0`，仅用于构建、类型检查和测试。`dependencies` 精确锁定 `@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；`pnpm-lock.yaml` 为唯一锁文件。
 - 构建：Host 由 `tsc` 输出 ESM（未打包）；Client 由 esbuild 打包进 `dist/client.js`；`dist/` 不入库。
 - React 由 DSH 客户端提供，不得打进 bundle。
 
@@ -339,7 +339,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态、旧版 `pinDisabled` 不进入快照 / 导出 |
 | `test/client-apply.test.ts`（29） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手（含 api 4 旧 Host 与协商版本发送）、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、长简介折叠 / 展开、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |
-| `test/artifacts.test.ts`（6） | 包导出、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、Typert 请求 / 状态 / summarize 结果接受 2000 字并拒绝 2001 字、文件白名单、locale 元数据 |
+| `test/artifacts.test.ts`（7） | 包导出、宿主提供的 `cordis` 仅作为 peer / dev 依赖、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、Typert 请求 / 状态 / summarize 结果接受 2000 字并拒绝 2001 字、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。
 - CI：`.github/workflows/ci.yml` 在 push `main` 与 PR 时执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm build`、`pnpm test`，并用 `npm pack --dry-run --json` 校验 tarball 文件白名单。

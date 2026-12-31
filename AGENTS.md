@@ -72,7 +72,7 @@ pnpm test:later    # 仅本插件
   - `view.test.ts`、`client-store.test.ts`
   - `client-apply.test.ts`：jsdom 加载真实 Client bundle，覆盖固定隐藏行内置顶图标（Host 不可用与卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、Host 握手
   - `artifacts.test.ts`：打包与导出契约
-- 运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；React 由 DSH 提供，不得打进 bundle。升级前先核对 DSH 运行时版本。
+- 依赖边界：宿主提供的 `@deepseek-ai/cordis` 声明在 `peerDependencies`（`^4.3.0`），运行时由 DSH 解析到宿主副本；`devDependencies` 精确锁定 `4.3.0`，仅用于构建、类型检查和测试。`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6` 仍在 `dependencies` 精确锁定；React 由 DSH 提供，不得打进 bundle。升级前先核对 DSH 运行时版本。
 - 保持 TypeScript 严格检查与现有风格；存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互改动必须补 / 改测试。
 - 限制常量单一来源：标签 / 简介 / 摘要 / 保留期的上限统一来自 `src/shared.ts`；`src/typert.ts` 的 zod 请求 / 结果 schema 必须引用这些常量，禁止写死数字（历史 0.8.1 的 `300` 曾导致长简介保存被网关拒绝）。修改 Typert schema 后按热更新边界提醒完整重启 DSH，并在 `artifacts.test.ts` 校验实际 descriptor。
 - Client 模块：`src/client.ts`（入口 / Remote / 隐藏置顶图标占位器）、`src/client-panel.ts`（面板主组件）、`src/client-widgets.ts`（行内按钮 / 入口 / 角标）、`src/client-data-actions.ts`（导出 / 导入预览与合并或替换）、`src/client-removed.ts`（最近移出与批量操作）、`src/client-glyphs.ts`、`src/client-styles.ts`、`src/client-dict.ts`；Host 摘要逻辑在 `src/summarize.ts`；保持职责边界。

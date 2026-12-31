@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4 — 2026-12-31
+
+- 调整依赖声明：宿主提供的 `@deepseek-ai/cordis` 从 `dependencies` 移到 `peerDependencies`（`^4.3.0`）与 `devDependencies`（`4.3.0`）；运行时由 DSH 的 profile resolver 解析到宿主副本，本地精确副本只用于构建、类型检查和测试。`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6` 仍保留在 `dependencies`。消除 dshmarket 的 `shared-host-package-dependency` 告警。
+- 同步 AGENTS / ARCHITECTURE / UPGRADE-CHECKLIST 的依赖契约说明，并在 `artifacts.test.ts` 增加清单回归断言，防止 `cordis` 被写回 `dependencies`。
+- 本版本未改变 Remote / 存储 / Typert schema（`HOST_API_VERSION` 仍为 5），不改变运行时行为；`pnpm-lock.yaml` 已同步；共 6 个测试文件 / 115 项。
+
 ## 0.8.3 — 2026-12-31
 
 - 改善简介生成选材：不再按“前 20 条消息”取材，而是按 `source.kind` 只保留真实用户 / 助手对话（`user` / `im` 与 `model`），过滤用户角色中的压缩检查点、运行时上下文、技能目录、时间提醒、工作区规则等系统注入与工具结果；摘要不再给旧总结“再写总结”。

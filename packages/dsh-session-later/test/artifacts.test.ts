@@ -26,6 +26,13 @@ describe('package and build artifacts', () => {
     }
   })
 
+  it('declares host-provided cordis as a peer instead of a runtime dependency', async () => {
+    const pkg = await readJson('package.json')
+    expect(pkg.dependencies).not.toHaveProperty('@deepseek-ai/cordis')
+    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('^4.3.0')
+    expect(pkg.devDependencies['@deepseek-ai/cordis']).toBe('4.3.0')
+  })
+
   it('ships a client bundle in the DSH module-loader format without private imports', async () => {
     const pkg = await readJson('package.json')
     const source = await readFile(path.join(packageDir, 'dist/client.js'), 'utf8')
