@@ -41,6 +41,10 @@ export function LaterRowAction(props: any): React.ReactNode {
     style: {
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       width: 24, height: 24, padding: 0, border: 'none', borderRadius: 6,
+      // Match DSH's native row icon buttons (-4px margins) and pull the left
+      // edge in further so the bookmark sits next to the archive icon instead
+      // of leaving the full 12px row-action gap plus glyph padding.
+      margin: '-4px -4px -4px -8px',
       background: hover && ready && !busy ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
       outline: focused ? '2px solid var(--dsw-alias-brand-primary)' : 'none',
       outlineOffset: -2,

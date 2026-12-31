@@ -388,6 +388,9 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const rowHtml = renderToStaticMarkup(rowSlot.render({ ...harness.standardProps, sessionId: 's1', displayTitle: '整理发布清单' }))
     expect(rowHtml).toContain('aria-pressed="false"')
     expect(rowHtml).toContain('aria-label="标记为稍后: 整理发布清单"')
+    // Native row buttons use -4px margins; the extra left pull keeps the
+    // bookmark compact beside the archive icon once the pin icon is hidden.
+    expect(rowHtml).toContain('margin:-4px -4px -4px -8px')
     expect(renderToStaticMarkup(harness.slots.get('sidebar.session.row.trailing|session-later-marker')!.render({ sessionId: 's1' }))).toBe('')
 
     // Mark through the same operation the session context menu runs.

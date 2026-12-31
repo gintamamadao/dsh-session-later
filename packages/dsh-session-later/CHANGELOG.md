@@ -4,6 +4,7 @@
 
 - 移除「关闭置顶功能」：删除面板开关、自动取消 / 撤销置顶的监听与重试、`setPinDisabled` Remote 方法、`pinDisabled` 存储字段与相关样式 / 文案；置顶始终由 DSH 原生管理。
 - 仅保留隐藏图标：固定注册 `sidebar.workspaces.session.row.action#pin` 占位器（`id: 'pin'`, `order: 200`, `priority: -1`），无条件渲染 `null`，只隐藏侧栏会话行的置顶图标；会话菜单里的「置顶会话 / 取消置顶」照常可用且不会被撤销；禁用 / 卸载插件后图标恢复。
+- 行内排版：书签按钮对齐原生行内动作的 `-4px` 边距，并额外收紧左间距，隐藏置顶图标后归档与书签之间不再留下偏大的空白。
 - 契约变化：`HOST_API_VERSION` 4 → 5，Remote 共 10 个；旧版存储 / 导入文件里的 `pinDisabled` 读取时忽略，下一次写入时移除。0.7.0 升级需**完全退出并重开 DSH** 以刷新 Typert 描述符缓存。
 - 测试与文档：移除 6 项置顶策略测试，补充固定隐藏图标（含 Host 不可用与卸载恢复）、旧 `pinDisabled` 忽略 / 丢弃测试；共 6 个文件 / 110 项。README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS、locale 与市场描述同步更新。
 

@@ -222,6 +222,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 ## 7. 隐藏行内置顶图标（无独立策略）
 
 - **固定注册**：`apply` 内无条件调用 `addSlot('sidebar.workspaces.session.row.action', { id: 'pin', order: 200, priority: -1 }, () => null)`；不依赖 Host 状态、存储、locale 或 `ready`，没有开关、没有持久化字段。
+- **行内间距**：书签按钮（`LaterRowAction`）使用原生行内动作相同的 `margin: -4px`，并把左间距收紧到 `-8px`，以抵消 DSH `.rowActions` 的 12px gap；隐藏置顶图标后归档与书签紧凑相邻，仍保留 24×24 点击区与悬停反馈。
 - **影子规则**：DSH list 插槽同 `id` + 同 `priority` 重复注册抛错；同 `(slot, id)` 不同 priority 时**数值最低者渲染**；释放后次低（原生）恢复。原生 `pin` 为 `order 200, priority 0`；插件注册的 `priority: -1` 占位器只渲染 `null`，因此行内置顶图标隐藏；卸载 / 禁用插件或 `dispose` 后原生图标恢复。该规则属半公开契约，升级 DSH 时需复核。
 - **不触碰置顶**：不订阅 `ctx.workspaces` / `workspaces.list`，不注入 `workspaces`，不使用 `remote.workspace`，不调用 `pinSession` / `unpinSession`；已有置顶、会话菜单置顶与新置顶都保持原生行为，没有监听器、撤销协程、提示或重试。
 - **会话菜单**：菜单里的「置顶会话 / 取消置顶」由 DSH 原生提供，插件不注册、不覆盖、不撤销。
