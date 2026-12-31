@@ -81,7 +81,7 @@ interface LaterState {
 8. **Host 唯一状态源**：窗口之间只互发 `'changed'` 通知；每次写入结果以 Host 返回的 `LaterState` 为准。
 9. **资源可释放**：插槽、菜单、Remote 挂载、locale、监听器、定时器与 `BroadcastChannel` 随 fiber 释放；同一页面可重复 `apply`。
 10. **导入有合并 / 替换两种模式**：`importState(raw, mode)` 先按 `normalizeState` 校验传入的导出状态并清理过期 `removed`；`merge`（默认）只新增本机 `items` / `removed` 中都不存在的 `sessionId`，已有条目保留；`replace` 用导入的活跃 / 移出条目整体替换（同样受 10000 上限约束）；两种模式都忽略旧版导入状态里的 `pinDisabled` 字段。
-11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取并只保留 `user/message`、`assistant/message` 的 text block，取前 6 条、每条截断 1200 码点；不写会话日志。模型调用 60 秒超时、`maxTokens: 200`，不传递默认模型选择的 `reasoningEffort`；生成结果经 `sanitizeSummaryDraft` 清洗 / 截断到 300 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介。
+11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取并只保留 `user/message`、`assistant/message` 的 text block，取前 6 条、每条截断 1200 码点；不写会话日志。模型调用 60 秒超时、`maxTokens: 200`，并显式传 `reasoningEffort: 'off'` 关闭思考（不沿用默认模型的 High，避免思考占满输出额度导致没有可见正文）；生成结果经 `sanitizeSummaryDraft` 清洗 / 截断到 300 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介。
 12. **旧客户端禁止写入**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`，Host 要求它等于 `HOST_API_VERSION`（当前 5），否则抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」；新增 Remote 或参数 / 结果形状变化时 bump `HOST_API_VERSION` 并同步 Host / Client descriptor。
 13. **回收站可提前清理**：`deleteRemoved(id)` 永久删除单条，`clearRemoved()` 清空全部；`pruneExpired()` 在 Host 启动后每小时运行，加上打开 / 写入时的 `pruneRemoved` 共同执行 30 天保留期。
 
@@ -114,7 +114,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
   - `importState(raw, mode)`：`normalizeState` 校验 + 清理过期 `removed`；合并 / 替换规则见 §3.2 第 10 条；活跃与 `removed` 上限均为 10000。
   - `deleteRemoved(id)` / `clearRemoved()`：仅改 `removed`，不触碰活跃条目；对不存在的 id 是 no-op。
   - `pruneExpired()`：由 Host 每小时调用，等价于以当前时间执行一次空操作提交，仅清理过期的 `removed`。
-  - `summarize(sessionId)`：见 §3.2 第 11 条；调用 `sessionQuery.readSurface` / 回退 `sessions.get().deriveMessages()`，读取 `agentDefaultModel.currentSelection()` 与 `ctx.llm.prepareCall/stream`（不传递 `reasoningEffort`）；任何读取 / 模型错误经 RPC 返回 `ok:false`。
+  - `summarize(sessionId)`：见 §3.2 第 11 条；调用 `sessionQuery.readSurface` / 回退 `sessions.get().deriveMessages()`，读取 `agentDefaultModel.currentSelection()` 与 `ctx.llm.prepareCall/stream`（`reasoningEffort: 'off'` 关闭思考）；任何读取 / 模型错误经 RPC 返回 `ok:false`。
   - 写方法与 `summarize` 均先校验 `clientVersion === HOST_API_VERSION`（§3.2 第 12 条）；不匹配时不触碰存储。
   - 错误语义：未知版本 / 顶层结构损坏 → Host 不激活；已知版本局部损坏 → 备份 + 部分恢复（§3.2 第 7 条）；写盘失败 → RPC `ok:false`，内存保持旧值；参数非法 / 超限 → 拒绝且不写盘。
 

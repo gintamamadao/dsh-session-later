@@ -236,8 +236,7 @@ describe('Host service in a real Cordis context', () => {
     const result = await service.summarize('session-s', V)
     expect(result).toEqual({ summary: '摘要内容' })
     expect(captured).toHaveLength(1)
-    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', maxTokens: 200 })
-    expect(captured[0]).not.toHaveProperty('reasoningEffort')
+    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'off', maxTokens: 200 })
     const prompt = captured[0].messages[0].content[0].text
     expect(prompt).toContain('消息1')
     expect(prompt).toContain('消息6')

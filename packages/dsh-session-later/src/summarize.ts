@@ -137,6 +137,11 @@ export async function generateSummary(ctx: any, sessionId: string): Promise<stri
   const callConfig: Record<string, unknown> = {
     provider: selection.provider,
     model: selection.model,
+    // A short session summary needs no chain-of-thought. Leaving this unset
+    // falls back to the provider's default effort (often "high"), which can
+    // spend the entire 200-token output budget on reasoning and leave no
+    // visible text for the summary.
+    reasoningEffort: 'off',
     maxTokens: 200,
   }
   const call = await llm.prepareCall(callConfig, signal)
