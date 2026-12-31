@@ -51,12 +51,15 @@ export const PANEL_CSS = `
 .dsl-chip.is-unread { color: var(--dsw-alias-brand-primary); }
 .dsl-chip.is-missing { color: var(--dsw-alias-state-error-primary); }
 .dsl-row-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
-.dsl-row-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.dsl-row-summary { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsl-row-summary-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 2px 6px; }
+.dsl-row > .dsl-row-summary-row { padding: 0 12px 10px 85px; }
+.dsl-row-summary { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsl-row-summary.is-collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.dsl-summary-toggle { flex: none; height: 20px; padding: 0 4px; font-size: 12px; line-height: 20px; }
 .dsl-summary-btn { height: 24px; padding: 0 6px; }
 .dsl-edit-summary-btn { height: 24px; padding: 0 6px; }
 .dsl-summary-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 12px 60px; border-top: 1px solid var(--dsw-alias-border-l1); cursor: default; }
-.dsl-summary-input { flex: 1; min-width: 200px; min-height: 44px; resize: vertical; box-sizing: border-box; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 1.5; outline: none; }
+.dsl-summary-input { flex: 1; min-width: 200px; min-height: 96px; resize: vertical; box-sizing: border-box; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 1.5; outline: none; }
 .dsl-summary-input:focus { border-color: var(--dsw-alias-brand-primary); }
 .dsl-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 180px; min-width: 0; height: 19px; padding: 0 6px; box-sizing: border-box; border-radius: 5px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); font-size: 11px; line-height: 1; white-space: nowrap; }
 .dsl-row:hover .dsl-tag { background: var(--dsw-alias-bg-layer-1); }

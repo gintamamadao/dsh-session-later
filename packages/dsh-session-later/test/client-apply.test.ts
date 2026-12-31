@@ -6,6 +6,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { MAX_SUMMARY_LENGTH, SUMMARY_PREVIEW_CHARS } from '../src/shared.js'
 
 const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const bundlePath = path.join(packageDir, 'dist', 'client.js')
@@ -1003,6 +1004,38 @@ describe('built Client bundle against a DSH-shaped context', () => {
     await harness.disposeAll()
   })
 
+  it('collapses a long summary and expands or collapses it from the toggle', async () => {
+    const { exports } = await loadBundle()
+    const long = '长'.repeat(SUMMARY_PREVIEW_CHARS + 50)
+    const harness = createHarness([{ sessionId: 's1', markedAt: 300, summary: long }])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const summary = () => container.querySelector<HTMLElement>('.dsl-row-summary')!
+    const toggle = () => container.querySelector<HTMLButtonElement>('.dsl-summary-toggle')!
+    expect(summary().textContent).toBe(long)
+    expect(summary().className).toContain('is-collapsed')
+    expect(toggle().textContent).toBe('展开')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+
+    await clickElement(toggle())
+    expect(summary().className).not.toContain('is-collapsed')
+    expect(toggle().textContent).toBe('收起')
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+
+    await clickElement(toggle())
+    expect(summary().className).toContain('is-collapsed')
+    expect(toggle().textContent).toBe('展开')
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
   it('shows a partial-recovery notice with the backup name and keeps it dismissed on refresh', async () => {
     const { exports } = await loadBundle()
     const harness = createHarness([], { recovery: { skipped: 2, backup: 'session_later_backup_abc' } })
@@ -1114,10 +1147,10 @@ describe('built Client bundle against a DSH-shaped context', () => {
     await clickElement(container.querySelector<HTMLButtonElement>('.dsl-edit-summary-btn')!)
     let textarea = container.querySelector<HTMLTextAreaElement>('.dsl-summary-input')!
     expect(textarea.value).toBe('旧简介')
-    await act(async () => { setTextAreaValue(textarea, 'x'.repeat(301)) })
+    await act(async () => { setTextAreaValue(textarea, 'x'.repeat(MAX_SUMMARY_LENGTH + 1)) })
     await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === '保存简介')!)
-    expect(container.querySelector('.dsl-tag-error')!.textContent).toContain('1–300 个字符')
+    expect(container.querySelector('.dsl-tag-error')!.textContent).toContain(`1–${MAX_SUMMARY_LENGTH} 个字符`)
     await act(async () => { setTextAreaValue(textarea, '新简介') })
     await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === '保存简介')!)

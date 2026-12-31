@@ -88,7 +88,7 @@ export class SessionLaterService extends TypertRemoteService {
     return this.store.setSummary(sessionId, summary)
   }
 
-  /** Generate a short summary from the first six owner/assistant messages. */
+  /** Generate a summary from the first batch of owner/assistant messages. */
   async summarize(sessionId: string, clientVersion: number): Promise<{ summary: string }> {
     this.assertClientVersion(clientVersion)
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) throw new Error('会话 ID 无效')

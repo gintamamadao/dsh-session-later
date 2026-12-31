@@ -198,9 +198,9 @@ describe('Host service in a real Cordis context', () => {
     expect(host.backups.size).toBe(0)
   })
 
-  it('summarizes the first six owner/assistant messages with the default model and stores the result', async () => {
+  it('summarizes the first twenty owner/assistant messages with the default model and stores the result', async () => {
     const events: any[] = []
-    for (let index = 1; index <= 7; index += 1) {
+    for (let index = 1; index <= 21; index += 1) {
       if (index % 2 === 1) {
         events.push({ type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: `消息${index}` }] } })
       } else {
@@ -236,11 +236,11 @@ describe('Host service in a real Cordis context', () => {
     const result = await service.summarize('session-s', V)
     expect(result).toEqual({ summary: '摘要内容' })
     expect(captured).toHaveLength(1)
-    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'off', maxTokens: 200 })
+    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'off', maxTokens: 1200 })
     const prompt = captured[0].messages[0].content[0].text
     expect(prompt).toContain('消息1')
-    expect(prompt).toContain('消息6')
-    expect(prompt).not.toContain('消息7')
+    expect(prompt).toContain('消息20')
+    expect(prompt).not.toContain('消息21')
     expect(prompt).not.toContain('工具结果')
 
     const saved = await service.setSummary('session-s', result.summary, V)

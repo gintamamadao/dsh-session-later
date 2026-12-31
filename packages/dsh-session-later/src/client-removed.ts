@@ -3,6 +3,7 @@ import { REMOVED_RETENTION_DAYS } from './shared.js'
 import { filterRows, formatRelative, type LaterRow } from './view.js'
 import { fill, type Lang } from './client-dict.js'
 import { BookmarkGlyph } from './client-glyphs.js'
+import { SummaryText } from './client-widgets.js'
 
 const h = React.createElement
 
@@ -179,7 +180,7 @@ export function RemovedSection(props: RemovedSectionProps): React.ReactNode {
               h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
           : null,
         row.summary.length > 0
-          ? h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary)
+          ? h(SummaryText, { summary: row.summary, t, label: title })
           : null)
       const side = h('span', { className: 'dsl-row-side' },
         h('button', {

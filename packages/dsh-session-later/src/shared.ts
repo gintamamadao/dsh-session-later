@@ -40,11 +40,15 @@ export const MAX_LATER_SESSIONS = 10_000
 
 export const MAX_TAGS_PER_SESSION = 5
 export const MAX_TAG_LENGTH = 24
-export const MAX_SUMMARY_LENGTH = 300
+export const MAX_SUMMARY_LENGTH = 2000
 /** Number of leading owner/assistant messages read for a summary. */
-export const SUMMARY_MESSAGE_COUNT = 6
+export const SUMMARY_MESSAGE_COUNT = 20
 /** Per-message code-point cap before the excerpt leaves the Host. */
-export const SUMMARY_MESSAGE_CHARS = 1200
+export const SUMMARY_MESSAGE_CHARS = 4000
+/** Output-token budget for one generated summary. */
+export const SUMMARY_OUTPUT_MAX_TOKENS = 1200
+/** Summaries longer than this show a collapsed preview with an expand control. */
+export const SUMMARY_PREVIEW_CHARS = 120
 /** Client-side guard for imported JSON files. */
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
 /** Soft-deleted marks (and their tags/summary) are kept this long for restore. */

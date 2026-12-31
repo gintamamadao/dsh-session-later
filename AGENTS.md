@@ -23,7 +23,7 @@
 ## 维护边界
 
 - **手动清单**：打开会话不清除标记，只有「移出稍后」才离开活跃列表；移出是软删除，保留 30 天（含标签、简介、`removedAt`），可恢复；重新标记同 id 恢复原标签、简介与 `markedAt`；归档 / 失效会话保留并标注，不是 bug。
-- **数据最小化**：活跃条目只存 `sessionId`、`markedAt`、用户输入的 `tags` 与可选 `summary`；移出条目另存 `removedAt`；不保存完整对话、标题、路径或备注；不写会话日志。默认不读取聊天历史、不调用模型——唯一例外是用户点击「生成简介」：只读取该会话前 6 条用户 / 助手消息的文本片段（系统 / 开发者 / 工具消息忽略，每条截断到 1200 码点），经 DSH 当前默认模型生成不超过 300 字的 `summary`；不点击不读取、不调用。
+- **数据最小化**：活跃条目只存 `sessionId`、`markedAt`、用户输入的 `tags` 与可选 `summary`；移出条目另存 `removedAt`；不保存完整对话、标题、路径或备注；不写会话日志。默认不读取聊天历史、不调用模型——唯一例外是用户点击「生成简介」：只读取该会话前 20 条用户 / 助手消息的文本片段（系统 / 开发者 / 工具消息忽略，每条截断到 4000 码点），经 DSH 当前默认模型生成 `summary`（关闭思考、输出上限 1200 tokens、提示尽量 800 字内、存储上限 2000 码点）；不点击不读取、不调用。长简介（>120 码点）在面板折叠 3 行并可展开 / 收起，不裁剪存储内容。
 - **数据恢复与备份**：已知 `version: 1` 内逐条校验，跳过损坏条目 / 字段并计数；写回修复状态前先备份原始 `global` 到同后端的 `session_later_backup_<time>_<rand>` KV 单元；备份失败则不激活、原文件不动；未知版本 / 顶层结构不可识别仍拒绝激活并保留原文件。`getState` 的 `recovery` 只作运行时字段；Client 显示可关闭提示。
 - **导入导出**：客户端导出 `LaterState`（活跃 + `removed`）为 JSON；导入文件先限制 ≤5 MB，再 `normalizeState` 校验并清理过期 `removed`，展示「新增 / 跳过」预览；用户选择合并（已有活跃 / 移出条目一律保留，只新增本机不存在条目）或经二次确认替换（整体替换活跃 / 移出条目）；两种模式都忽略旧版导入的 `pinDisabled` 字段；导出文件含标签与简介，文档须提醒妥善保管。
 - **回收站提前清理**：`deleteRemoved(id)` 永久删除单条、`clearRemoved()` 清空全部；Host 每小时执行 `pruneExpired()`，配合打开 / 写入时的 30 天清理；单条移出后 Client 提供可关闭的行内「撤销」提示。
@@ -39,13 +39,13 @@
   - 批量加标签 / 批量移出由客户端逐条调用 `setTags` / `setLater`；批量加标签前必须做 5 个上限预检，超限整批不执行。
 - **Host 只暴露上述 10 个 Remote 方法**，持久化只用单元 `session_later`（局部恢复备份用同后端的 `session_later_backup_*` 单元）；未知版本 / 顶层结构损坏时拒绝启动并保持原文件不动，已知版本局部损坏按「数据恢复与备份」处理。
 - **Host 版本握手**：不要靠检查 `remote.sessionLater` 上是否有某方法识别旧 Host（Client 自己的 descriptor 会安装全部方法）；由 `remoteApi.getState` 校验 `getState.api` 为整数且 `>= MIN_COMPATIBLE_HOST_API`（不是 `>= HOST_API_VERSION`），否则抛 `hostOutdated`，`refresh()` 进入错误态；Host 重载后重试 / focus 刷新自愈。`summarize` 由 Host 侧通过可选服务 `sessionQuery` / `sessions` / `llm` / `agentDefaultModel` 完成；这些服务缺失或调用失败时返回 RPC 错误，不写简介。
-- **热更新友好（避免动辄重启 DSH）**：DSH `typert-loader` 按包名缓存 `./typert` manifest 直到进程结束，因此**不要改变 Remote 方法集合、参数或结果形状来发布普通功能 / 修复**；优先用现有 10 个方法、Host 内部实现、Client UI 与兼容的 `getState` 字段完成。仅改变 Host 实现 / Client 逻辑且 manifest 形状不变时，DSH HMR 可替换模块而无需重启；若必须改契约，按发布流程明确告知需一次完整重启。`summarize` 固定 `reasoningEffort: 'off'` + `maxTokens: 200`，不要让推理模型把额度耗在思考上。
+- **热更新友好（避免动辄重启 DSH）**：DSH `typert-loader` 按包名缓存 `./typert` manifest 直到进程结束，因此**不要改变 Remote 方法集合、参数或结果形状来发布普通功能 / 修复**；优先用现有 10 个方法、Host 内部实现、Client UI 与兼容的 `getState` 字段完成。仅改变 Host 实现 / Client 逻辑且 manifest 形状不变时，DSH HMR 可替换模块而无需重启；若必须改契约，按发布流程明确告知需一次完整重启。`summarize` 固定 `reasoningEffort: 'off'` + `maxTokens: 1200`（`SUMMARY_OUTPUT_MAX_TOKENS`），不要让推理模型把额度耗在思考上；输入 / 输出与展示上限由 `shared.ts` 常量统一，展示只做折叠不裁剪数据。
 - **客户端健壮性**：
   - Remote 永不挂载时，`namespaceFiber.await()` 后检测 `remoteAttached` 并 `fail`，不能停在 loading。
   - `refresh()` 成功清除 `lastError`；`sessions.phase !== 'ready'` 视为未知、不标失效；`phase === 'error'` 且为空时不显示空态 / 加载文案。
   - locale 回退语言按 `getLocale()/getSnapshot().active`（`zh*` → 中文，否则英文）；菜单在非 `ready` 时返回 disabled 项；`pending` 期间点击提示「正在更新…」。
   - 同一会话有在途写时 `setLater` / `setTags` 返回 `false` 并禁用控件；标签编辑用 `compositionstart/end` + `isComposing` 保护中文输入法，Esc /「完成」后焦点回到标签按钮，行移除后编辑区自动收起。
-- **隐私与网络**：无遥测 / 上报；默认不发起网络请求、不调用模型。唯一例外是用户点击「生成简介」时，读取该会话前 6 条用户 / 助手消息的文本片段并交由 DSH 当前默认模型（可能经模型提供方网络处理）；文档、UI 与 locale 必须如实说明。跨窗口只用同源 `BroadcastChannel` 发 `'changed'`，状态以 Host 为准。
+- **隐私与网络**：无遥测 / 上报；默认不发起网络请求、不调用模型。唯一例外是用户点击「生成简介」时，读取该会话前 20 条用户 / 助手消息的文本片段（每条最多 4000 字）并交由 DSH 当前默认模型（可能经模型提供方网络处理）；文档、UI 与 locale 必须如实说明。跨窗口只用同源 `BroadcastChannel` 发 `'changed'`，状态以 Host 为准。
 - **DSH 集成面**：
   - `inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace']`。
   - 只用公开插槽、标准 hooks（`useSessions` / `useWorkspaces` / `useSessionStatus`）与官方 Remote；不使用 `remote.workspace`。

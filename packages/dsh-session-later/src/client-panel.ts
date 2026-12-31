@@ -24,6 +24,7 @@ import {
 import { type Lang, fill } from './client-dict.js'
 import { PANEL_CSS } from './client-styles.js'
 import { BookmarkGlyph, SearchGlyph, RemoveGlyph, TagGlyph, chip } from './client-glyphs.js'
+import { SummaryText } from './client-widgets.js'
 
 const h = React.createElement
 
@@ -511,10 +512,7 @@ export function LaterPanel(props: any): React.ReactNode {
               row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
                 h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
             : null,
-          row.summary.length > 0
-            ? h('span', { className: 'dsl-row-summary-row' },
-              h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary))
-            : null)),
+        )),
         h('span', { className: 'dsl-row-side' },
           h('button', {
             type: 'button',
@@ -596,6 +594,9 @@ export function LaterPanel(props: any): React.ReactNode {
               })
             },
           }, h(RemoveGlyph, { size: 14 })))),
+      row.summary.length > 0
+        ? h(SummaryText, { summary: row.summary, t, label: title })
+        : null,
       editing
         ? h('div', {
           className: 'dsl-tag-editor',
@@ -672,7 +673,7 @@ export function LaterPanel(props: any): React.ReactNode {
           onClick: (event: React.MouseEvent) => event.stopPropagation(),
         },
         h('textarea', {
-          className: 'dsl-summary-input', value: summaryDraft, rows: 2, maxLength: MAX_SUMMARY_LENGTH,
+          className: 'dsl-summary-input', value: summaryDraft, rows: 5, maxLength: MAX_SUMMARY_LENGTH,
           'aria-label': t('summaryLabel'),
           disabled: pending || snapshot.phase !== 'ready',
           onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {

@@ -1,22 +1,24 @@
 import {
   SUMMARY_MESSAGE_CHARS,
   SUMMARY_MESSAGE_COUNT,
+  SUMMARY_OUTPUT_MAX_TOKENS,
   sanitizeSummaryDraft,
 } from './shared.js'
 
 /**
- * Host-side helper that turns the FIRST SIX owner/assistant messages of one
- * Session into a short summary through DSH's configured default model.
+ * Host-side helper that turns the first few owner/assistant messages of one
+ * Session into a summary through DSH's configured default model.
  *
  * Only `user/message` and `assistant/message` text blocks are read; system,
- * developer and tool messages are ignored. Long messages are truncated before
- * they leave the Host.
+ * developer and tool messages are ignored. Each message is capped at
+ * SUMMARY_MESSAGE_CHARS before it leaves the Host; the first
+ * SUMMARY_MESSAGE_COUNT messages are used.
  */
 
 export const SUMMARY_PROMPT_SYSTEM = [
   '你是会话摘要助手。下面给出的是一次会话开头的若干条消息（长消息已截断）。',
-  '请用简洁的中文写一段 1–3 句、不超过 80 字的摘要，',
-  '说明用户想解决什么问题、助理想做什么或已经给出什么方向。',
+  '请用中文写一段结构清晰的摘要（建议 2–5 句、尽量不超过 800 字），',
+  '说明用户想解决什么问题、会话中讨论的关键内容或决定，以及当前进展或下一步。',
   '只使用给出的内容，不要编造，也不要添加标题或项目符号。',
 ].join('')
 
@@ -63,7 +65,7 @@ function messageFromSurfaceEvent(event: unknown): SummaryMessage | null {
 }
 
 /**
- * Extract the first six non-empty owner/assistant messages from a DSH
+ * Extract the first batch of non-empty owner/assistant messages from a DSH
  * `SessionSurfaceSnapshot.events`-shaped list, or from `deriveMessages()`
  * shaped messages when `derived` is true.
  */
@@ -93,7 +95,7 @@ export function buildSummaryPrompt(messages: readonly SummaryMessage[]): string 
     .join('\n\n')
 }
 
-/** Read the first six owner/assistant messages; live or persisted, never mutating the Session. */
+/** Read the first batch of owner/assistant messages; live or persisted, never mutating the Session. */
 export async function readSummaryMessages(ctx: any, sessionId: string): Promise<SummaryMessage[]> {
   const sessionQuery = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : undefined
   if (sessionQuery !== undefined && typeof sessionQuery.readSurface === 'function') {
@@ -118,7 +120,7 @@ export async function readSummaryMessages(ctx: any, sessionId: string): Promise<
   return []
 }
 
-/** Generate one concise summary of the first six owner/assistant messages. */
+/** Generate one summary of the first batch of owner/assistant messages. */
 export async function generateSummary(ctx: any, sessionId: string): Promise<string> {
   const messages = await readSummaryMessages(ctx, sessionId)
   if (messages.length === 0) throw new Error('该会话没有可用于生成简介的对话内容')
@@ -139,10 +141,10 @@ export async function generateSummary(ctx: any, sessionId: string): Promise<stri
     model: selection.model,
     // A short session summary needs no chain-of-thought. Leaving this unset
     // falls back to the provider's default effort (often "high"), which can
-    // spend the entire 200-token output budget on reasoning and leave no
-    // visible text for the summary.
+    // spend the entire output budget on reasoning and leave no visible text
+    // for the summary.
     reasoningEffort: 'off',
-    maxTokens: 200,
+    maxTokens: SUMMARY_OUTPUT_MAX_TOKENS,
   }
   const call = await llm.prepareCall(callConfig, signal)
   let text = ''
@@ -150,7 +152,7 @@ export async function generateSummary(ctx: any, sessionId: string): Promise<stri
     ...call.config,
     messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
     system: SUMMARY_PROMPT_SYSTEM,
-    maxTokens: 200,
+    maxTokens: SUMMARY_OUTPUT_MAX_TOKENS,
     signal,
   })) {
     if (!isRecord(chunk)) continue

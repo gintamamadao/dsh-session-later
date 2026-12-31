@@ -8,6 +8,7 @@ import {
 } from '../src/store.js'
 import {
   MAX_LATER_SESSIONS,
+  MAX_SUMMARY_LENGTH,
   REMOVED_RETENTION_MS,
   normalizeState,
   normalizeSummaryText,
@@ -141,7 +142,8 @@ describe('normalizeState', () => {
   it('normalizes summaries and accepts soft-deleted entries with a timestamp', () => {
     expect(normalizeSummaryText('  第一行\n第二行  ')).toBe('第一行 第二行')
     expect(() => normalizeSummaryText('   ')).toThrow(/简介/)
-    expect(() => normalizeSummaryText('x'.repeat(301))).toThrow(/简介/)
+    expect(normalizeSummaryText('x'.repeat(1000))).toBe('x'.repeat(1000))
+    expect(() => normalizeSummaryText('x'.repeat(MAX_SUMMARY_LENGTH + 1))).toThrow(/简介/)
     const stored = {
       version: 1,
       items: [{ sessionId: 'a', markedAt: 1, tags: ['工作'], summary: '简介' }],
@@ -456,7 +458,7 @@ describe('SessionLaterStore', () => {
       sessionId: 'a', markedAt: 100, tags: ['工作'],
     })
     await expect(store.setSummary('missing', 'x')).rejects.toThrow('未标记为稍后')
-    await expect(store.setSummary('a', 'x'.repeat(301))).rejects.toThrow(/简介/)
+    await expect(store.setSummary('a', 'x'.repeat(MAX_SUMMARY_LENGTH + 1))).rejects.toThrow(/简介/)
     await store.close()
   })
 

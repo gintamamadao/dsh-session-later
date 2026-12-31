@@ -1,6 +1,7 @@
 import React from 'react'
 import { type LaterClientSnapshot, type LaterClientStore } from './later-client-store.js'
 import { fill } from './client-dict.js'
+import { SUMMARY_PREVIEW_CHARS } from './shared.js'
 import { BookmarkGlyph } from './client-glyphs.js'
 
 const h = React.createElement
@@ -54,6 +55,32 @@ export function LaterRowAction(props: any): React.ReactNode {
       flexShrink: 0, font: 'inherit',
     },
   }, h(BookmarkGlyph, { size: 16, filled: marked }))
+}
+
+/** Collapsible summary text shared by active rows and the recycle bin. */
+export function SummaryText(props: { summary: string; t: (key: string) => string; label?: string }): React.ReactNode {
+  const { summary, t, label } = props
+  const [expanded, setExpanded] = React.useState(false)
+  const long = Array.from(summary).length > SUMMARY_PREVIEW_CHARS
+  const action = t(expanded ? 'collapseSummary' : 'expandSummary')
+  return h('span', { className: 'dsl-row-summary-row' },
+    h('span', {
+      className: `dsl-row-summary${long && !expanded ? ' is-collapsed' : ''}`,
+      title: long && !expanded ? summary : undefined,
+    }, summary),
+    long
+      ? h('button', {
+        type: 'button', className: 'dsl-text-button dsl-summary-toggle',
+        'aria-expanded': expanded ? 'true' : 'false',
+        'aria-label': label ? `${action}: ${label}` : action,
+        title: action,
+        onClick: (event: React.MouseEvent) => {
+          event.preventDefault()
+          event.stopPropagation()
+          setExpanded((value) => !value)
+        },
+      }, action)
+      : null)
 }
 
 export function LaterTrailing(props: any): React.ReactNode {

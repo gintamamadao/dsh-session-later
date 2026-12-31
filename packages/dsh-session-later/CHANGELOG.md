@@ -5,10 +5,11 @@
 - 移除「关闭置顶功能」：删除面板开关、自动取消 / 撤销置顶的监听与重试、`setPinDisabled` Remote 方法、`pinDisabled` 存储字段与相关样式 / 文案；置顶始终由 DSH 原生管理。
 - 仅保留隐藏图标：固定注册 `sidebar.workspaces.session.row.action#pin` 占位器（`id: 'pin'`, `order: 200`, `priority: -1`），无条件渲染 `null`，只隐藏侧栏会话行的置顶图标；会话菜单里的「置顶会话 / 取消置顶」照常可用且不会被撤销；禁用 / 卸载插件后图标恢复。
 - 行内排版：书签按钮对齐原生行内动作的 `-4px` 边距，并额外收紧左间距，隐藏置顶图标后归档与书签之间不再留下偏大的空白。
-- 修复简介偶发失败：摘要请求显式传 `reasoningEffort: 'off'` 关闭思考，避免推理模型把 200 tokens 的输出上限耗在思考上、最终没有可见正文而报「模型没有返回可用的简介」；60 秒超时仍是独立上限。
+- 修复简介偶发失败：摘要请求显式传 `reasoningEffort: 'off'` 关闭思考，避免推理模型把输出上限耗在思考上、最终没有可见正文而报「模型没有返回可用的简介」；60 秒超时仍是独立上限。
+- 放宽简介限制：输入从 6 条 × 1200 字放宽到 20 条 × 4000 字；输出上限 200 → 1200 tokens，提示改为建议 800 字以内；存储 / 手动编辑上限 300 → 2000 字。长简介在面板默认折叠 3 行，提供「展开 / 收起」切换，不裁剪存储内容。
 - 契约变化：`HOST_API_VERSION` 4 → 5，Remote 共 10 个；旧版存储 / 导入文件里的 `pinDisabled` 读取时忽略，下一次写入时移除。
 - 热更新友好：Client / Host 不再要求版本完全相等，改为兼容区间与按 Host `api` 协商的 `clientVersion`；`0.6.0` 起的旧 Host / 旧页面在共同方法上可继续工作，`0.7.0 → 0.8.0` 在启用 DSH HMR 的环境可直接热更新，无需重启 DSH。DSH `typert-loader` 仍按进程缓存 `./typert` manifest，未来若新增 / 移除双方依赖的 Remote 方法或改变参数形状仍需一次完整重启。
-- 测试与文档：移除 6 项置顶策略测试，补充固定隐藏图标（含 Host 不可用与卸载恢复）、旧 `pinDisabled` 忽略 / 丢弃、兼容协议区间与旧 Host（api 4）协商测试；共 6 个文件 / 111 项。README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS、locale 与市场描述同步更新。
+- 测试与文档：移除 6 项置顶策略测试，补充固定隐藏图标（含 Host 不可用与卸载恢复）、旧 `pinDisabled` 忽略 / 丢弃、兼容协议区间与旧 Host（api 4）协商、长简介折叠 / 展开与放宽后的简介上限测试；共 6 个文件 / 112 项。README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS、locale 与市场描述同步更新。
 
 ## 0.7.0 — 2026-12-31
 
