@@ -6,9 +6,9 @@
 
 ## 1. 安装与启用
 
-**本地开发安装**：DSH **插件 → 添加插件** → 选择 `packages/dsh-session-later` → 刷新页面或重启 DSH。
+**从 npm 安装**：`dsh plugin --profile <profile> add dsh-session-later`，或在 **插件 → 添加插件** 中搜索 `dsh-session-later`。安装后刷新页面或重启 DSH。
 
-**npm 发布后**：`dsh plugin --profile <profile> add dsh-session-later`，或在 **插件 → 添加插件** 中搜索 `dsh-session-later`。
+**本地开发安装**：DSH **插件 → 添加插件** → 选择 `packages/dsh-session-later` → 刷新页面或重启 DSH。
 
 启用后：
 

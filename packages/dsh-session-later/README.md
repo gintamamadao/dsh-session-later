@@ -32,13 +32,13 @@ DeepSeek Harness（DSH）的轻量插件：手动标记会话，随时找回；�
 
 ## 安装与启用
 
-本地开发安装（尚未发布到 npm）：在 DSH 的 **插件 → 添加插件** 中选择 `packages/dsh-session-later`，然后刷新页面或重启 DSH。
-
-发布到 npm 后：
+在 DSH 的 **插件 → 添加插件** 中搜索 `dsh-session-later`，或：
 
 ```bash
 dsh plugin --profile <profile> add dsh-session-later
 ```
+
+本地开发安装：在 **插件 → 添加插件** 中选择 `packages/dsh-session-later`，然后刷新页面或重启 DSH。
 
 启用后，会话行悬停出现书签按钮，「全局面板」列表出现「**稍后**」入口（书签图标）。
 

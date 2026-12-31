@@ -43,8 +43,8 @@ pnpm test          # 自动构建后运行 6 个测试文件 / 81 项
 ## 发布状态
 
 - 当前版本：`0.4.1`；GitHub 仓库已公开并同步 `main`。
-- npm 包 `dsh-session-later` 尚未发布。
-- 发布前检查与命令见 [AGENTS.md](AGENTS.md)；本机发布步骤见 `.local/PUBLISHING.md`（不入库）。
+- npm：[`dsh-session-later`](https://www.npmjs.com/package/dsh-session-later) 已发布，`latest` = `0.4.1`。
+- 市场收录尚未提交；后续发布步骤见 `.local/PUBLISHING.md`（不入库），发布检查见 [AGENTS.md](AGENTS.md)。
 
 ## License
 
