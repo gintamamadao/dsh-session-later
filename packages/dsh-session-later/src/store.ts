@@ -115,7 +115,6 @@ export class SessionLaterStore {
           })),
         }
         : {}),
-      ...(this.state.pinDisabled === true ? { pinDisabled: true } : {}),
     }
   }
 
@@ -161,7 +160,6 @@ export class SessionLaterStore {
         version: 1,
         items,
         ...(removed.length > 0 ? { removed } : {}),
-        ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
       })
       if (later) {
         // Marking an already marked Session is idempotent: keep its original time and position.
@@ -182,22 +180,6 @@ export class SessionLaterStore {
         [tombstone, ...removedList.filter((item) => item.sessionId !== sessionId)],
       )
     }, now)
-  }
-
-  /** Persist the native-pinning switch. Setting it never touches Later marks. */
-  setPinDisabled(disabled: boolean): Promise<LaterState> {
-    if (typeof disabled !== 'boolean') {
-      return Promise.reject(new Error('置顶开关必须是布尔值'))
-    }
-    return this.commit((state) => {
-      if ((state.pinDisabled === true) === disabled) return state
-      return {
-        version: 1,
-        items: state.items,
-        ...(state.removed !== undefined ? { removed: state.removed } : {}),
-        ...(disabled ? { pinDisabled: true } : {}),
-      }
-    })
   }
 
   /** Replace the tags of one marked Session; rejects unmarked sessions. */
@@ -336,7 +318,7 @@ export class SessionLaterStore {
   /**
    * Merge an exported state into the current one. Existing session ids (active
    * or soft-deleted) win; imported entries that collide are skipped. The
-   * imported pin switch is intentionally ignored. Returns the merged state.
+   * imported legacy pin-switch field is intentionally ignored. Returns the merged state.
    */
   importState(raw: unknown, mode: 'merge' | 'replace' = 'merge'): Promise<LaterState> {
     if (mode !== 'merge' && mode !== 'replace') return Promise.reject(new Error('导入模式无效'))
@@ -352,8 +334,7 @@ export class SessionLaterStore {
           version: 1,
           items: incoming.items,
           ...(incoming.removed !== undefined && incoming.removed.length > 0 ? { removed: incoming.removed } : {}),
-          ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
-        }
+          }
         return sameState(state, next) ? state : next
       }
       const ids = new Set<string>([

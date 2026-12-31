@@ -65,7 +65,6 @@ function remoteApi(host: any, outdatedMessage: string): LaterApi {
       return value
     },
     setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later, HOST_API_VERSION),
-    setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled, HOST_API_VERSION),
     setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags, HOST_API_VERSION),
     renameTag: (from: string, to: string) => call('renameTag', from, to, HOST_API_VERSION),
     deleteTag: (tag: string) => call('deleteTag', tag, HOST_API_VERSION),
@@ -166,18 +165,6 @@ export const contribution = {
         parameter('setLater', 'sessionId', stringSchema),
         parameter('setLater', 'later', booleanSchema),
         parameter('setLater', 'version', numberSchema),
-      ],
-      result: stateCodec(),
-    },
-    {
-      id: `${REMOTE_NAMESPACE}/setPinDisabled`,
-      namespace: REMOTE_NAMESPACE,
-      service: REMOTE_NAMESPACE,
-      method: 'setPinDisabled',
-      invocation: { kind: 'direct' },
-      parameters: [
-        parameter('setPinDisabled', 'disabled', booleanSchema),
-        parameter('setPinDisabled', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -287,12 +274,11 @@ export const contribution = {
 /* Plugin entry                                                        */
 /* ------------------------------------------------------------------ */
 
-export const inject = ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']
+export const inject = ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace']
 
 export async function apply(ctx: any): Promise<void> {
   let disposed = false
   let remoteAttached = false
-  const pinRetryRef: { current: (() => void) | null } = { current: null }
   let namespaceFiber: any
   let remoteDisposer: (() => Promise<void> | void) | undefined
   let channel: any
@@ -388,7 +374,6 @@ export async function apply(ctx: any): Promise<void> {
       tr,
       notify,
       openSession: (sessionId: string) => ctx.uiWorkspace.openSession(sessionId),
-      retryPins: () => { pinRetryRef.current?.() },
     }))
 
   try {
@@ -438,229 +423,12 @@ export async function apply(ctx: any): Promise<void> {
     console.warn('[session-later] session context menu unavailable:', error)
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Optional "turn off pinning" policy                                  */
-  /* ------------------------------------------------------------------ */
-
-  const getWorkspaceRemote = (): any => {
-    try {
-      const fromGet = typeof ctx.get === 'function' ? ctx.get('remote.workspace') : undefined
-      return fromGet ?? ctx.remote?.workspace
-    } catch {
-      return ctx.remote?.workspace
-    }
-  }
-  /** null means the pinned list could not be read (unknown), never "empty". */
-  const readPinnedSessionIds = (): string[] | null => {
-    try {
-      const snapshot = ctx.workspaces?.list?.getSnapshot?.()
-      if (snapshot === undefined || snapshot === null || !Array.isArray(snapshot.pinnedSessionIds)) return null
-      return snapshot.pinnedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
-    } catch {
-      return null
-    }
-  }
-
-  let pinBlockerDisposer: (() => void) | undefined
-  let stopPinWatch: (() => void) | undefined
-  let pinWasDisabled = false
-  let unpinRunning = false
-  let unpinAgain = false
-  let pendingBlockedAnnounce = false
-  // Ids the current pass is already handling; workspace events caused by our
-  // own successful unpins are subsets of this and must not schedule a rerun.
-  let activePinned = new Set<string>()
-  let pinGeneration = 0
-  let pinPolicyAlive = true
-  let pinPolicyWarned = false
-
-  const warnPinPolicy = (): void => {
-    if (pinPolicyWarned) return
-    pinPolicyWarned = true
-    notify(tr('pinPolicyUnavailable') || '', false)
-  }
-  const pinIsActive = (generation: number): boolean =>
-    pinPolicyAlive && !disposed && generation === pinGeneration && store.getSnapshot().pinDisabled === true
-
-  // DSH ships the native pin action in the `pin` cell of the row-action list.
-  // Reusing that shipped id while the switch is on shadows the native button
-  // with an empty cell; disposing the registration restores the native entry.
-  const installPinBlocker = (): void => {
-    if (pinBlockerDisposer !== undefined) return
-    try {
-      pinBlockerDisposer = ctx.slots.inject('sidebar.workspaces.session.row.action', () =>
-        ctx.slots.register({
-          name: 'sidebar.workspaces.session.row.action',
-          id: 'pin',
-          order: 200,
-          // DSH renders the lowest priority for a list cell and rejects a
-          // same-priority duplicate: -1 shadows the shipped pin (priority 0).
-          priority: -1,
-          locale: NS,
-        }, () => null))
-    } catch (error) {
-      console.warn('[session-later] native pin action could not be hidden:', error)
-      pinBlockerDisposer = undefined
-      warnPinPolicy()
-    }
-  }
-  const removePinBlocker = (): void => {
-    const dispose = pinBlockerDisposer
-    pinBlockerDisposer = undefined
-    if (dispose !== undefined) {
-      try { dispose() } catch (error) { console.warn('[session-later] native pin action could not be restored:', error) }
-    }
-  }
-
-  // DSH has no public API to unregister another plugin's menu contribution, so
-  // the native "Pin session" menu row stays visible. Calling it still works
-  // for a moment; this reconciler immediately undoes it while pinning is off.
-  //
-  // Robustness rules:
-  //  - every await is followed by a generation/disabled check, so turning the
-  //    switch off (or disposing the plugin) stops all *subsequent* Remote calls;
-  //  - events that arrive while a pass is running set a dirty flag and are
-  //    reconciled in another bounded pass instead of being dropped;
-  //  - a pass that makes no state progress (same pinned ids remain: failure or
-  //    a lagging snapshot) stops instead of hot-looping.
-  const reconcilePins = async (announceBlocked: boolean): Promise<void> => {
-    if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) return
-    if (unpinRunning) {
-      unpinAgain = true
-      if (announceBlocked) pendingBlockedAnnounce = true
-      return
-    }
-    unpinRunning = true
-    let announce = announceBlocked
-    try {
-      let attempts = 0
-      let lastKey = ''
-      const failedInPass = new Set<string>()
-      while (attempts < 5) {
-        if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) break
-        const generation = pinGeneration
-        const pinned = readPinnedSessionIds()
-        if (pinned === null) { notify(tr('pinUnavailable') || '', false); break }
-        if (pinned.length === 0) break
-        activePinned = new Set(pinned)
-        const key = [...pinned].sort().join('\n')
-        if (key === lastKey) break
-        lastKey = key
-        attempts += 1
-        if (pendingBlockedAnnounce) { announce = true; pendingBlockedAnnounce = false }
-        const remote = getWorkspaceRemote()
-        if (remote === null || remote === undefined || typeof remote.unpinSession !== 'function') {
-          notify(tr('pinUnavailable') || '', false)
-          break
-        }
-        let removed = 0
-        let lastError: unknown
-        for (const sessionId of pinned) {
-          if (!pinIsActive(generation)) break
-          if (failedInPass.has(sessionId)) continue
-          try {
-            const result = await remote.unpinSession({ sessionId })
-            if (result !== null && typeof result === 'object' && (result as any).ok === true) removed += 1
-            else {
-              lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
-              failedInPass.add(sessionId)
-            }
-          } catch (error) {
-            lastError = error
-            failedInPass.add(sessionId)
-          }
-          if (!pinIsActive(generation)) break
-        }
-        if (removed > 0 && announce) {
-          notify(tr('pinBlockedToast') || '', true)
-          announce = false
-        }
-        if (lastError !== undefined) notify(`${tr('pinUnpinFailed') || ''}: ${errorMessage(lastError)}`, false)
-        if (!pinIsActive(generation)) break
-        const remaining = readPinnedSessionIds()
-        if (remaining === null) { notify(tr('pinUnavailable') || '', false); break }
-        if (remaining.length === 0) break
-        // everything still pinned already failed in this pass: stop and wait
-        // for an explicit retry or a new pin instead of retrying immediately.
-        if (remaining.every((sessionId) => failedInPass.has(sessionId))) break
-        if (unpinAgain) continue
-        const remainingKey = [...remaining].sort().join('\n')
-        if (remainingKey === key) break
-      }
-    } finally {
-      unpinRunning = false
-      activePinned = new Set<string>()
-      const rerun = unpinAgain
-      const rerunBlocked = pendingBlockedAnnounce
-      unpinAgain = false
-      pendingBlockedAnnounce = false
-      if (rerun && pinPolicyAlive && !disposed && store.getSnapshot().pinDisabled === true) {
-        setTimeout(() => {
-          if (pinPolicyAlive && !disposed && store.getSnapshot().pinDisabled === true) void reconcilePins(rerunBlocked)
-        }, 0)
-      }
-    }
-  }
-
-  const syncPinPolicy = (): void => {
-    if (disposed) return
-    const disabled = store.getSnapshot().pinDisabled === true
-    if (!disabled) {
-      // Invalidate any in-flight unpin pass before restoring the native UI.
-      pinGeneration += 1
-      removePinBlocker()
-      const stop = stopPinWatch
-      stopPinWatch = undefined
-      if (stop !== undefined) { try { stop() } catch { /* ignore */ } }
-      pinWasDisabled = false
-      return
-    }
-    installPinBlocker()
-    if (stopPinWatch === undefined) {
-      try {
-        const source = ctx.workspaces?.list
-        if (source !== undefined && typeof source.subscribe === 'function') {
-          stopPinWatch = source.subscribe(() => {
-            if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) return
-            const pinned = readPinnedSessionIds()
-            if (pinned === null) { warnPinPolicy(); return }
-            if (pinned.length === 0) return
-            if (unpinRunning) {
-              // Only a pin id outside the current pass is a new user action;
-              // snapshot updates from our own unpins are already being handled.
-              if (pinned.some((id) => !activePinned.has(id))) {
-                unpinAgain = true
-                pendingBlockedAnnounce = true
-              }
-              return
-            }
-            void reconcilePins(true)
-          })
-        } else {
-          warnPinPolicy()
-        }
-      } catch (error) {
-        console.warn('[session-later] pin watcher unavailable:', error)
-        warnPinPolicy()
-      }
-    }
-    if (!pinWasDisabled) {
-      pinWasDisabled = true
-      pinGeneration += 1
-      void reconcilePins(false)
-    }
-  }
-
-  // The store is the single trigger: a toggle submitted here or synced from
-  // another window both converge through the authoritative Host state.
-  removeListeners.push(store.subscribe(syncPinPolicy))
-  syncPinPolicy()
-  pinRetryRef.current = () => {
-    if (pinPolicyAlive && !disposed && store.getSnapshot().pinDisabled === true) {
-      pendingBlockedAnnounce = false
-      void reconcilePins(false)
-    }
-  }
+  // Pinning itself stays native. Shadow ONLY the shipped row-action `pin` cell
+  // so sidebar rows keep one fewer icon; the session menu's pin item remains
+  // available and works normally (no unpin calls, no pin state changes).
+  addSlot('sidebar.workspaces.session.row.action',
+    { id: 'pin', order: 200, priority: -1 },
+    () => null)
 
   if (typeof BroadcastChannel !== 'undefined') {
     try {
@@ -678,13 +446,6 @@ export async function apply(ctx: any): Promise<void> {
 
   ctx.effect(() => async () => {
     disposed = true
-    pinRetryRef.current = null
-    pinGeneration += 1
-    pinPolicyAlive = false
-    removePinBlocker()
-    const stopPin = stopPinWatch
-    stopPinWatch = undefined
-    if (stopPin !== undefined) { try { stopPin() } catch { /* ignore */ } }
     for (const remove of removeListeners.splice(0).reverse()) { try { remove() } catch { /* ignore */ } }
     for (const dispose of disposers.splice(0).reverse()) { try { dispose() } catch { /* ignore */ } }
     try { channel?.close() } catch { /* ignore */ }

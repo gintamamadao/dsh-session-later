@@ -23,7 +23,6 @@ const stateSchema = () => z.object({
   version: z.literal(1),
   items: z.array(itemSchema()),
   removed: z.array(removedItemSchema()).optional(),
-  pinDisabled: z.boolean().optional(),
   recovery: z.object({
     skipped: z.number().int().nonnegative(),
     backup: z.string().min(1).optional(),
@@ -71,16 +70,6 @@ const remote = createTypertRemoteInfo({
       parameters: [
         parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
         parameter('later', `${PACKAGE_NAME}#Later`, booleanSchema),
-        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
-      ],
-      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
-    },
-    [`${REMOTE_NAMESPACE}/setPinDisabled`]: {
-      service: REMOTE_NAMESPACE,
-      method: 'setPinDisabled',
-      invocation: { kind: 'direct' },
-      parameters: [
-        parameter('disabled', `${PACKAGE_NAME}#PinDisabled`, booleanSchema),
         parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
@@ -186,7 +175,6 @@ export const TYPERT = {
       members: [
         { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState & { api: number; recovery?: LaterRecovery }" },
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean, clientVersion: number): Promise<LaterState>" },
-        { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean, clientVersion: number): Promise<LaterState>" },
         { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[], clientVersion: number): Promise<LaterState>" },
         { kind: 'method', name: 'renameTag', signature: "@Remote('renameTag') renameTag(from: string, to: string, clientVersion: number): Promise<LaterState>" },
         { kind: 'method', name: 'deleteTag', signature: "@Remote('deleteTag') deleteTag(tag: string, clientVersion: number): Promise<LaterState>" },
@@ -199,7 +187,7 @@ export const TYPERT = {
       types: [
         {
           name: 'LaterState',
-          declaration: 'export interface LaterState { version: 1; items: LaterItem[]; removed?: RemovedLaterItem[]; pinDisabled?: boolean }',
+          declaration: 'export interface LaterState { version: 1; items: LaterItem[]; removed?: RemovedLaterItem[] }',
         },
         {
           name: 'LaterItem',

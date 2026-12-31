@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 — 2026-12-31
+
+- 移除「关闭置顶功能」：删除面板开关、自动取消 / 撤销置顶的监听与重试、`setPinDisabled` Remote 方法、`pinDisabled` 存储字段与相关样式 / 文案；置顶始终由 DSH 原生管理。
+- 仅保留隐藏图标：固定注册 `sidebar.workspaces.session.row.action#pin` 占位器（`id: 'pin'`, `order: 200`, `priority: -1`），无条件渲染 `null`，只隐藏侧栏会话行的置顶图标；会话菜单里的「置顶会话 / 取消置顶」照常可用且不会被撤销；禁用 / 卸载插件后图标恢复。
+- 契约变化：`HOST_API_VERSION` 4 → 5，Remote 共 10 个；旧版存储 / 导入文件里的 `pinDisabled` 读取时忽略，下一次写入时移除。0.7.0 升级需**完全退出并重开 DSH** 以刷新 Typert 描述符缓存。
+- 测试与文档：移除 6 项置顶策略测试，补充固定隐藏图标（含 Host 不可用与卸载恢复）、旧 `pinDisabled` 忽略 / 丢弃测试；共 6 个文件 / 110 项。README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS、locale 与市场描述同步更新。
+
 ## 0.7.0 — 2026-12-31
 
 - 标签管理覆盖回收站：管理区合并活跃与「最近移出」中的标签，显示「活跃 N · 最近移出 M」计数；重命名 / 删除同样作用于回收站条目。

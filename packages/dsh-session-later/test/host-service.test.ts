@@ -66,12 +66,13 @@ describe('Host service in a real Cordis context', () => {
     expect(service).toBeTruthy()
     expect(typeof service.getState).toBe('function')
     expect(typeof service.setLater).toBe('function')
+    expect(service.setPinDisabled).toBeUndefined()
     expect(typeof service.setSummary).toBe('function')
     expect(typeof service.summarize).toBe('function')
     expect(typeof service.importState).toBe('function')
     expect(service.typertRemote).toMatchObject({ serviceKey: 'sessionLater', namespace: 'sessionLater' })
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 0 })
-    expect(service.getState()).toEqual({ version: 1, items: [], api: 4 })
+    expect(service.getState()).toEqual({ version: 1, items: [], api: V })
 
     const marked = await service.setLater('session-alpha', true, V)
     expect(marked.items).toHaveLength(1)
@@ -85,7 +86,7 @@ describe('Host service in a real Cordis context', () => {
     const removed = await service.setLater('session-alpha', false, V)
     expect(removed.items).toEqual([])
     expect(removed.removed).toEqual([expect.objectContaining({ sessionId: 'session-alpha' })])
-    expect(service.getState()).toMatchObject({ version: 1, items: [], api: 4 })
+    expect(service.getState()).toMatchObject({ version: 1, items: [], api: V })
 
     // A storage failure rejects the method and leaves the visible state untouched.
     await service.setLater('session-beta', true, V)
@@ -98,28 +99,30 @@ describe('Host service in a real Cordis context', () => {
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 1 })
   })
 
-  it('exposes setPinDisabled through the same service and persists it', async () => {
+  it('loads legacy storage containing pinDisabled, hides it, and drops it on the next write', async () => {
     const first = createHost()
     const fiber = first.ctx.plugin({ name: 'host-test-pin-1', apply })
     await settle()
     const service = first.ctx.get('sessionLater') as any
     await service.setLater('marked', true, V)
-    expect(await service.setPinDisabled(true, V)).toMatchObject({ version: 1, pinDisabled: true })
-    expect(service.getState().pinDisabled).toBe(true)
+    expect(service.getState()).not.toHaveProperty('pinDisabled')
     expect(service.getState().items.map((item: any) => item.sessionId)).toEqual(['marked'])
-    expect(first.read()).toMatchObject({ version: 1, pinDisabled: true })
-    const saved = first.read()
     await fiber.dispose()
     await settle()
 
-    const second = createHost(saved)
+    const second = createHost({
+      version: 1,
+      items: [{ sessionId: 'marked', markedAt: 1 }],
+      pinDisabled: true,
+    })
     const fiber2 = second.ctx.plugin({ name: 'host-test-pin-2', apply })
     await settle()
     const reopened = second.ctx.get('sessionLater') as any
-    expect(reopened.getState()).toMatchObject({ pinDisabled: true, items: [{ sessionId: 'marked' }] })
-    expect(await reopened.setPinDisabled(false, V)).not.toHaveProperty('pinDisabled')
-    expect(reopened.getState().items).toHaveLength(1)
-    await expect(reopened.setPinDisabled(1, V)).rejects.toThrow('布尔值')
+    expect(reopened.getState()).toEqual({ version: 1, items: [{ sessionId: 'marked', markedAt: 1 }], api: V })
+    await reopened.setLater('marked-2', true, V)
+    expect(second.read()).not.toHaveProperty('pinDisabled')
+    expect(reopened.getState().items).toHaveLength(2)
+    expect((reopened as any).setPinDisabled).toBeUndefined()
     await fiber2.dispose()
   })
 
@@ -249,7 +252,7 @@ describe('Host service in a real Cordis context', () => {
     await settle()
   })
 
-  it('merges imported state without overwriting existing entries or the pin switch', async () => {
+  it('merges imported state without overwriting existing entries and ignores legacy pin fields', async () => {
     const host = createHost()
     const fiber = host.ctx.plugin({ name: 'host-test-import', apply })
     await settle()
@@ -265,7 +268,7 @@ describe('Host service in a real Cordis context', () => {
     }, 'merge', V)
     expect(merged.items.map((item: any) => item.sessionId)).toEqual(['local', 'imported'])
     expect(merged.items[0].tags).toBeUndefined()
-    expect(merged.pinDisabled).toBeUndefined()
+    expect(merged).not.toHaveProperty('pinDisabled')
     await fiber.dispose()
     await settle()
   })
@@ -291,7 +294,6 @@ describe('Host service in a real Cordis context', () => {
     await settle()
     const service = host.ctx.get('sessionLater') as any
     await service.setLater('a', true, V)
-    await service.setPinDisabled(true, V)
     await service.importState({
       version: 1,
       items: [{ sessionId: 'b', markedAt: 2 }],
@@ -300,8 +302,8 @@ describe('Host service in a real Cordis context', () => {
     expect(service.getState()).toMatchObject({
       items: [{ sessionId: 'b', markedAt: 2 }],
       removed: [expect.objectContaining({ sessionId: 'c' })],
-      pinDisabled: true,
     })
+    expect(service.getState()).not.toHaveProperty('pinDisabled')
     expect((await service.deleteRemoved('c', V)).removed).toBeUndefined()
     await service.setLater('b', false, V)
     const cleared = await service.clearRemoved(V)

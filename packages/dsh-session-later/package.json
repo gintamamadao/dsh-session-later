@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-later",
-  "version": "0.7.0",
-  "description": "DeepSeek Harness plugin: mark sessions as Later in a manual list, tag and organize them, generate and edit short model summaries, soft-delete/restore or permanently delete marks, export/import JSON with merge or replace, and optionally turn off native pinning.",
+  "version": "0.8.0",
+  "description": "DeepSeek Harness plugin: mark sessions as Later in a manual list, tag and organize them, generate and edit short model summaries, soft-delete/restore or permanently delete marks, export/import JSON with merge or replace; hides the native session-row pin icon while leaving pinning available from the session menu.",
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",

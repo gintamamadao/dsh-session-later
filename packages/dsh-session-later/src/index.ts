@@ -64,11 +64,6 @@ export class SessionLaterService extends TypertRemoteService {
     return this.store.setLater(sessionId, later)
   }
 
-  async setPinDisabled(disabled: boolean, clientVersion: number): Promise<LaterState> {
-    this.assertClientVersion(clientVersion)
-    return this.store.setPinDisabled(disabled)
-  }
-
   async setTags(sessionId: string, tags: string[], clientVersion: number): Promise<LaterState> {
     this.assertClientVersion(clientVersion)
     return this.store.setTags(sessionId, tags)
@@ -127,7 +122,6 @@ const remoteInitializers: Array<(this: unknown) => void> = []
 for (const [name, method] of [
   ['getState', SessionLaterService.prototype.getState],
   ['setLater', SessionLaterService.prototype.setLater],
-  ['setPinDisabled', SessionLaterService.prototype.setPinDisabled],
   ['setTags', SessionLaterService.prototype.setTags],
   ['renameTag', SessionLaterService.prototype.renameTag],
   ['deleteTag', SessionLaterService.prototype.deleteTag],

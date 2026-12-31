@@ -2,15 +2,15 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.7.0`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.0`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界
 
 - **手动清单**：标记一直保留，只有手动移出才离开活跃列表；移出是软删除，保留 30 天供恢复，随后自动清理；没有定时唤醒或提醒。
-- **本机、最小数据**：活跃条目存 `sessionId`、`markedAt`、用户标签 `tags` 与可选简介 `summary`；移出条目额外存 `removedAt`；另有置顶开关 `pinDisabled`。不保存完整对话、标题、路径或备注。
+- **本机、最小数据**：活跃条目存 `sessionId`、`markedAt`、用户标签 `tags` 与可选简介 `summary`；移出条目额外存 `removedAt`。不保存完整对话、标题、路径或备注。
 - **默认不联网、不调用模型**：唯一例外是用户点击「生成简介」时，读取该会话前 6 条用户 / 助手消息的文本片段（每条最多 1200 字，过长截断，系统 / 开发者 / 工具消息忽略），经 DSH 当前默认模型生成不超过 300 字的摘要；不点击不读取、不调用，无遥测。
-- **不破坏 DSH 状态**：不写会话日志，不调用归档 / 未读接口；生成简介只读会话表面。默认不碰置顶；唯一例外是用户开启「关闭置顶功能」时，经官方 `unpinSession` 取消置顶。
+- **不破坏 DSH 状态**：不写会话日志，不调用归档 / 未读 / 置顶 / 取消置顶接口；生成简介只读会话表面。唯一相关 UI 行为是覆盖侧栏会话行的原生 `pin` 图标插槽使其不显示，不改置顶状态。
 - **只用公开集成面**：DSH 插槽、标准 hooks、Remote、主题 token；不 require 其它 DSH 客户端包，不写宿主 DOM。
 
 ## 2. 架构与源码
@@ -18,7 +18,7 @@
 ```text
 Host（Node / Cordis）
   SessionLaterService（TypertRemoteService，key "sessionLater"）
-    ├─ getState / setLater / setPinDisabled / setTags / renameTag / deleteTag
+    ├─ getState / setLater / setTags / renameTag / deleteTag
     ├─ setSummary / summarize / importState / deleteRemoved / clearRemoved
     └─ SessionLaterStore ── 串行写队列 ──▶ JSON KV unit "session_later" v1
                                               └─ <DSH_HOME>/storages/session_later.json
@@ -31,20 +31,20 @@ Client（浏览器 / React）
     ├─ 插槽：行内书签、行尾徽标、侧栏入口与角标、主面板
     ├─ contextMenus：菜单图标 + 「标记为稍后 / 移出稍后」
     ├─ BroadcastChannel + window focus → refresh
-    └─ 置顶策略：影子占位 pin 单元格 + 监听 pinnedSessionIds + 协调撤销
+    └─ 隐藏行内置顶图标：固定注册影子占位 pin 单元格（渲染 null，不监听置顶状态）
 ```
 
 | 文件 | 职责 |
 |---|---|
 | `src/shared.ts` | 常量（`HOST_API_VERSION`、标签上限、简介 / 摘要消息 / 保留期 / 导入大小上限）、`LaterState`/`LaterItem`、`normalizeState`、标签 / 简介规范化、`sameState`、`planImport` |
-| `src/store.ts` | JSON KV 打开 / 部分恢复 / 备份 / 串行写入 / 关闭；`setLater`（软删除与恢复）、`setPinDisabled`、`setTags`、`setSummary`、`renameTag`、`deleteTag`、`importState`（合并 / 替换）、`deleteRemoved`、`clearRemoved`、`pruneExpired` |
-| `src/index.ts` | `SessionLaterService`（`Service.init` 打开存储、十一个 Remote 方法、每小时 `pruneExpired`、卸载时清理定时器并 `close`）与 `./typert` 标记 |
+| `src/store.ts` | JSON KV 打开 / 部分恢复 / 备份 / 串行写入 / 关闭；`setLater`（软删除与恢复）、`setTags`、`setSummary`、`renameTag`、`deleteTag`、`importState`（合并 / 替换）、`deleteRemoved`、`clearRemoved`、`pruneExpired` |
+| `src/index.ts` | `SessionLaterService`（`Service.init` 打开存储、十个 Remote 方法、每小时 `pruneExpired`、卸载时清理定时器并 `close`）与 `./typert` 标记 |
 | `src/typert.ts` | Host Remote 描述符与 zod codec（`TYPERT`） |
 | `src/summarize.ts` | Host 侧摘要：按会话表面提取前 6 条用户 / 助手文本，构造提示并通过当前默认模型生成简介 |
-| `src/later-client-store.ts` | `LaterClientSnapshot`、`LaterApi`、串行队列、`refresh` / `setLater` / `setPinDisabled` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState` |
+| `src/later-client-store.ts` | `LaterClientSnapshot`、`LaterApi`、串行队列、`refresh` / `setLater` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState` |
 | `src/view.ts` | 纯函数：`buildRows`（含简介与 `removedAt`）、`collectTags`、`filterRows`（搜索 + 标签 AND + 未加标签）、`formatRelative`、`basename` |
-| `src/client.ts` | Client 入口：locale、Remote 挂载与版本握手、插槽与菜单、置顶策略、`apply` / 清理 |
-| `src/client-panel.ts` | 面板主组件：标签编辑 / 联想 / 筛选 / 管理、批量栏、简介编辑、置顶重试 |
+| `src/client.ts` | Client 入口：locale、Remote 挂载与版本握手、插槽与菜单（含隐藏行内置顶图标）、`apply` / 清理 |
+| `src/client-panel.ts` | 面板主组件：标签编辑 / 联想 / 筛选 / 管理、批量栏、简介编辑 |
 | `src/client-widgets.ts` | 行内书签按钮、行尾徽标、侧栏入口与数量角标 |
 | `src/client-data-actions.ts` | 导出 JSON 与导入文件选择 / 预览 / 合并或替换 |
 | `src/client-removed.ts` | 最近移出区：搜索筛选、恢复 / 永久删除 / 清空、多选批量操作 |
@@ -60,7 +60,6 @@ interface LaterState {
   version: 1
   items: { sessionId: string; markedAt: number; tags?: string[]; summary?: string }[] // 新标记在前
   removed?: { sessionId: string; markedAt: number; tags?: string[]; summary?: string; removedAt: number }[]
-  pinDisabled?: true                                                  // 仅开启时写入
 }
 ```
 
@@ -73,17 +72,17 @@ interface LaterState {
 ### 3.2 不变量
 
 1. **手动清单**：读取 / 打开 / 刷新 / 聚焦都不删除标记；只有 `setLater(id, false)` 才使其离开活跃列表（进入 `removed` 保留 30 天）。
-2. **幂等**：重复标记保留原 `markedAt` 与位置；移出未知 id、同值 `setPinDisabled`、规范化后相同的 `setTags`、无匹配的 `renameTag`/`deleteTag` 都是 no-op 且不写盘。
-3. **标签属于标记**：未标记（活跃）会话不能有标签；移出时标签随条目进入 `removed` 保留 30 天；重新标记恢复原标签 / 简介 / `markedAt`；切换置顶开关、重复标记不丢标签。
-4. **全局标签操作原子**：`renameTag(from, to)`、`deleteTag(tag)` 在一个 `commit` 内更新所有活跃与 `removed` 条目；不区分大小写匹配；重命名到已有标签时合并去重；保留 `markedAt`、`removedAt`、条目顺序、简介与 `pinDisabled`。
-5. **默认不动原生状态**：开关关闭时不调用 `pinSession` / `unpinSession` / `archiveSession` / `unarchiveSession` / `sessionStatus`，不改写 `workspace.json`。
-6. **置顶开关只做约定的事**：开关开启时隐藏行内置顶按钮，并通过官方 `unpinSession` 取消 `pinnedSessionIds`、持续撤销新置顶；不自动恢复旧置顶，不修改 `ctx.workspaces` / `ctx.remoteAccess`，不注入 CSS / DOM hack。
+2. **幂等**：重复标记保留原 `markedAt` 与位置；移出未知 id、规范化后相同的 `setTags`、无匹配的 `renameTag`/`deleteTag` 都是 no-op 且不写盘。
+3. **标签属于标记**：未标记（活跃）会话不能有标签；移出时标签随条目进入 `removed` 保留 30 天；重新标记恢复原标签 / 简介 / `markedAt`；重复标记不丢标签。
+4. **全局标签操作原子**：`renameTag(from, to)`、`deleteTag(tag)` 在一个 `commit` 内更新所有活跃与 `removed` 条目；不区分大小写匹配；重命名到已有标签时合并去重；保留 `markedAt`、`removedAt`、条目顺序与简介。
+5. **默认不动原生状态**：不调用 `pinSession` / `unpinSession` / `archiveSession` / `unarchiveSession` / `sessionStatus`，不改写 `workspace.json`。
+6. **只隐藏行内置顶图标**：固定注册 `pin` 占位器（`id: 'pin'`, `order: 200`, `priority: -1`，渲染 `null`）覆盖原生单元格；会话菜单的「置顶会话 / 取消置顶」仍可用且不会被撤销；不监听置顶列表、不读取 / 修改置顶状态、不修改 `ctx.workspaces` / `ctx.remoteAccess`，不注入 CSS / DOM hack。
 7. **已知版本损坏可部分恢复，未知版本拒绝**：`recoverState` 对 version 1 逐条校验，跳过损坏条目 / 字段并计数；`store.open` 在写回修复状态前把原始 `global` 写入同后端的新 KV 单元 `session_later_backup_<time>_<rand>`；备份失败则拒绝激活、原文件保持不动。顶层结构不可识别或 `version !== 1` 时仍拒绝激活并保留原文件；客户端在 `ready` 时显示可关闭的恢复提示而不是空列表。
 8. **Host 唯一状态源**：窗口之间只互发 `'changed'` 通知；每次写入结果以 Host 返回的 `LaterState` 为准。
 9. **资源可释放**：插槽、菜单、Remote 挂载、locale、监听器、定时器与 `BroadcastChannel` 随 fiber 释放；同一页面可重复 `apply`。
-10. **导入有合并 / 替换两种模式**：`importState(raw, mode)` 先按 `normalizeState` 校验传入的导出状态并清理过期 `removed`；`merge`（默认）只新增本机 `items` / `removed` 中都不存在的 `sessionId`，已有条目保留；`replace` 用导入的活跃 / 移出条目整体替换（同样受 10000 上限约束）；两种模式都忽略导入状态里的 `pinDisabled`，保持本机开关。
+10. **导入有合并 / 替换两种模式**：`importState(raw, mode)` 先按 `normalizeState` 校验传入的导出状态并清理过期 `removed`；`merge`（默认）只新增本机 `items` / `removed` 中都不存在的 `sessionId`，已有条目保留；`replace` 用导入的活跃 / 移出条目整体替换（同样受 10000 上限约束）；两种模式都忽略旧版导入状态里的 `pinDisabled` 字段。
 11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取并只保留 `user/message`、`assistant/message` 的 text block，取前 6 条、每条截断 1200 码点；不写会话日志。模型调用 60 秒超时、`maxTokens: 200`，不传递默认模型选择的 `reasoningEffort`；生成结果经 `sanitizeSummaryDraft` 清洗 / 截断到 300 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介。
-12. **旧客户端禁止写入**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`，Host 要求它等于 `HOST_API_VERSION`（当前 4），否则抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」；新增 Remote 或参数 / 结果形状变化时 bump `HOST_API_VERSION` 并同步 Host / Client descriptor。
+12. **旧客户端禁止写入**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`，Host 要求它等于 `HOST_API_VERSION`（当前 5），否则抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」；新增 Remote 或参数 / 结果形状变化时 bump `HOST_API_VERSION` 并同步 Host / Client descriptor。
 13. **回收站可提前清理**：`deleteRemoved(id)` 永久删除单条，`clearRemoved()` 清空全部；`pruneExpired()` 在 Host 启动后每小时运行，加上打开 / 写入时的 `pruneRemoved` 共同执行 30 天保留期。
 
 ### 3.3 校验边界（`normalizeState`）
@@ -93,14 +92,13 @@ interface LaterState {
 | `undefined` / `null` | 空状态 |
 | 非对象、`version !== 1` | 拒绝（`CORRUPT_MESSAGE`） |
 | `items` 非数组或超过 10000、缺 `sessionId`、`markedAt` 非非负整数、重复 `sessionId` | 拒绝（严格 `normalizeState`）；`recoverState` 对 version 1 逐条跳过损坏项并计数 |
-| `pinDisabled` 非布尔 | 拒绝；`false` 归一化为省略 |
 | `tags` 缺失 / `[]` | 接受，省略字段 |
 | `tags` 非数组、非字符串元素、空串、超长、控制字符、超过 5 个、大小写不敏感重复 | 拒绝 |
 | `summary` 缺失 / 空 | 接受，省略字段；非字符串、超长、控制字符、空串 | 拒绝 |
 | `removed` 缺失 / `[]` | 接受，省略字段；数组项须带非负整数 `removedAt`、字段同 `LaterItem`；与 `items` 或彼此重复 `sessionId` | 拒绝（严格）/ 跳过（`recoverState`） |
-| 额外顶层字段（如 `getState` 的运行时 `api`） | 读取时忽略；写入时会丢失 |
+| 额外顶层字段（如 `getState` 的运行时 `api`、旧版 `pinDisabled`） | 读取时忽略；写入时会丢失 |
 
-Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Client `stateSchema` 用 `normalizeState` 校验，不把 zod 打进 bundle。
+Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled` 会被静默忽略。Client `stateSchema` 用 `normalizeState` 校验，不把 zod 打进 bundle。
 
 ## 4. Host 与存储
 
@@ -109,13 +107,12 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 - `commit(action, now = Date.now())`：写入接到 `writeChain` 串行执行；先从快照 `pruneRemoved(before, now)` 得到当前状态，再应用 `action`；`sameState` 与写前快照相同则不写盘；`setGlobal(next)` **成功后才更新内存**；失败不污染后续队列。
 - `snapshot()` 深拷贝（含标签数组）；`close()` 等待已排队写入后关闭 unit；关闭后拒绝新写入。
 - 方法要点：
-  - `setLater(id, later, now)`：校验参数；只新增时检查上限；`later=true` 时若活跃已有则 no-op，若 `removed` 中有同 id 则恢复（保留原 `markedAt`、标签、简介），否则新标记无标签；`later=false` 时把活跃条目移入 `removed` 并写 `removedAt = now`（标签 / 简介保留），未知 id 为 no-op；所有状态保留 `pinDisabled`。
-  - `setPinDisabled(bool)`：只改开关。
+  - `setLater(id, later, now)`：校验参数；只新增时检查上限；`later=true` 时若活跃已有则 no-op，若 `removed` 中有同 id 则恢复（保留原 `markedAt`、标签、简介），否则新标记无标签；`later=false` 时把活跃条目移入 `removed` 并写 `removedAt = now`（标签 / 简介保留），未知 id 为 no-op。
   - `setTags(id, tags)`：仅允许活跃标记会话；规范化 / 去重 / 上限校验后替换该条目标签（保留简介），空列表移除字段。
   - `setSummary(id, summary)`：仅允许活跃标记会话；空白字符串清除简介，否则 `normalizeSummaryText` 严格校验后替换（保留标签）；同值 no-op。
   - `renameTag(from, to)` / `deleteTag(tag)`：规范化输入；遍历活跃与 `removed` 条目；源不存在为 no-op；一次提交。
   - `importState(raw, mode)`：`normalizeState` 校验 + 清理过期 `removed`；合并 / 替换规则见 §3.2 第 10 条；活跃与 `removed` 上限均为 10000。
-  - `deleteRemoved(id)` / `clearRemoved()`：仅改 `removed`，不触碰活跃条目与置顶开关；对不存在的 id 是 no-op。
+  - `deleteRemoved(id)` / `clearRemoved()`：仅改 `removed`，不触碰活跃条目；对不存在的 id 是 no-op。
   - `pruneExpired()`：由 Host 每小时调用，等价于以当前时间执行一次空操作提交，仅清理过期的 `removed`。
   - `summarize(sessionId)`：见 §3.2 第 11 条；调用 `sessionQuery.readSurface` / 回退 `sessions.get().deriveMessages()`，读取 `agentDefaultModel.currentSelection()` 与 `ctx.llm.prepareCall/stream`（不传递 `reasoningEffort`）；任何读取 / 模型错误经 RPC 返回 `ok:false`。
   - 写方法与 `summarize` 均先校验 `clientVersion === HOST_API_VERSION`（§3.2 第 12 条）；不匹配时不触碰存储。
@@ -123,17 +120,17 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 
 ## 5. Remote 协议
 
-- 命名空间 `sessionLater`；11 个端点：`sessionLater/getState`、`setLater`、`setPinDisabled`、`setTags`、`renameTag`、`deleteTag`、`setSummary`、`summarize`、`importState`、`deleteRemoved`、`clearRemoved`。
-- Host：`src/typert.ts` 导出 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、11 个 invocation），`exports['./typert']` 暴露。
+- 命名空间 `sessionLater`；10 个端点：`sessionLater/getState`、`setLater`、`setTags`、`renameTag`、`deleteTag`、`setSummary`、`summarize`、`importState`、`deleteRemoved`、`clearRemoved`。
+- Host：`src/typert.ts` 导出 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、10 个 invocation），`exports['./typert']` 暴露。
 - Client：`ctx.remote.$mount({ package, descriptors })` 后 `ctx.plugin({ inject: ['remote.sessionLater'], apply })` 等待服务；返回 `{ ok: true, value }` / `{ ok: false, error }`，`unwrap` 转为异常。
-- 参数：`sessionId`/`from`/`to`/`tag` 为非空字符串，`later`/`disabled` 为布尔，`tags` 为最多 100 项原始字符串数组（Host 去重后 ≤5），`summary` 为长度 ≤300 的字符串（空串清除），`importState.state` 为 `LaterState` 形状（`normalizeState` 校验），`importState.mode` 为 `'merge' | 'replace'`；所有写方法与 `summarize` 末尾都必须带正整数 `version`（Client 传 `HOST_API_VERSION`）。
-- **Host 版本握手（`HOST_API_VERSION = 4`）**：
+- 参数：`sessionId`/`from`/`to`/`tag` 为非空字符串，`later` 为布尔，`tags` 为最多 100 项原始字符串数组（Host 去重后 ≤5），`summary` 为长度 ≤300 的字符串（空串清除），`importState.state` 为 `LaterState` 形状（`normalizeState` 校验），`importState.mode` 为 `'merge' | 'replace'`；所有写方法与 `summarize` 末尾都必须带正整数 `version`（Client 传 `HOST_API_VERSION`）。
+- **Host 版本握手（`HOST_API_VERSION = 5`）**：
   - DSH 的 `remote.sessionLater` 方法表由 Client 自己的 descriptor 安装，旧 Host 对象上也有新方法名，因此不能用“方法是否存在”识别旧 Host。
   - Host 的 `getState()` 返回 `{ ...LaterState, api: HOST_API_VERSION, recovery?: { skipped, backup? } }`（运行时字段，不落盘）；Client `remoteApi.getState` 要求 `typeof api === 'number' && api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态并提示重载插件。
   - 写保护是双向的：旧 Client 的 `getState` 握手会因 `api` 过低而进入错误态；旧 Client 若仍尝试写入（未带 `clientVersion` 或版本过低），Host 的方法会拒绝并返回「插件已更新，请刷新页面后再操作」。
-  - Host 重载后「重试」/ focus 刷新自愈。新增 Remote、增加参数或依赖新结果形状时 bump `HOST_API_VERSION`；旧 Client 会被拒绝写入，刷新页面即可恢复。
+  - Host 重载后「重试」/ focus 刷新自愈。新增 / 移除 Remote、增加或修改参数、依赖新结果形状时 bump `HOST_API_VERSION`；旧 Client 会被拒绝写入，刷新页面即可恢复。
 - **Host 重载**：新增 Remote 方法后仅热重载 Client 会 404；需重载 Host 插件（`plugin_manager set_plugin` 重新启用同一条目）或重启 DSH。
-- **Typert 描述符缓存（实机确认）**：DSH 的 `typert-loader` 每个进程只 import 一次 `./typert` 并缓存 manifest；`plugin_manager set_plugin` 重启用同一包时仍复用旧 descriptor。因此**新增 Remote、增加 / 修改参数或结果形状后必须完全退出并重开 DSH**，只重载 Host 插件不够；否则新 Client 的调用会被 gateway 以 `unexpected "field"` / 找不到方法拒绝（`getState` 的 `api` 握手仍可能先成功，因为 Host 服务代码已更新）。文档与升级清单已同步此约束。
+- **Typert 描述符缓存（实机确认）**：DSH 的 `typert-loader` 每个进程只 import 一次 `./typert` 并缓存 manifest；`plugin_manager set_plugin` 重启用同一包时仍复用旧 descriptor。因此**新增 / 移除 Remote、增加 / 修改参数或结果形状后必须完全退出并重开 DSH**，只重载 Host 插件不够；否则新 Client 的调用会被 gateway 以 `unexpected "field"` / 找不到方法拒绝（`getState` 的 `api` 握手仍可能先成功，因为 Host 服务代码已更新）。文档与升级清单已同步此约束。
 
 ## 6. Client 设计
 
@@ -141,10 +138,10 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 
 1. 注册 locale 字典（`sessionLater`；被旧 fiber 占用时用私有命名空间 `sessionLater.<rev>`，再失败回退内置 `DICT`）。
 2. 注册插槽与菜单：单个插槽失败只 `console.warn`，不中断其余注册。
-3. 建立置顶策略与监听。
+3. 注册固定的隐藏置顶图标占位器（`pin`，渲染 `null`）；不随存储状态启停。
 4. `ctx.remote.$mount(contribution)`，再以 `inject: ['remote.sessionLater']` 挂载命名空间；`namespaceFiber.await()` 后若 `remoteAttached === false`（服务从未出现）则 `store.fail(unavailable)`，避免永久 loading。
 5. 监听 `BroadcastChannel('dsh-session-later:sessionLater')` 与窗口 `focus` → `store.refresh()`。
-6. 清理：置 `disposed`、使置顶代数失效、释放 blocker / watcher / listeners / channel，dispose namespace fiber 与 Remote 挂载。
+6. 清理：置 `disposed`、释放插槽 / 菜单 / listeners / channel，dispose namespace fiber 与 Remote 挂载；`pin` 占位器释放后原生置顶图标恢复显示。
 
 ### 6.2 插槽面
 
@@ -157,7 +154,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | `main` | key `session-later` | — | 主面板 |
 | `contextMenu.icon` | key `session-later.bookmark` | — | 菜单书签图标 |
 | `contextMenus.register` | `session-later.toggle`（target `session`） | 170 | 会话菜单标记 / 移出 |
-| `sidebar.workspaces.session.row.action` | `pin`（priority −1） | 200 | 仅在 `pinDisabled` 时注册的占位器，渲染 `null`，覆盖原生 `pin`（priority 0） |
+| `sidebar.workspaces.session.row.action` | `pin`（priority −1） | 200 | 固定注册（无条件）的占位器，渲染 `null`，覆盖原生 `pin`（priority 0）；不改置顶状态 |
 
 ### 6.3 状态镜像（`LaterClientSnapshot`）
 
@@ -166,8 +163,6 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
   phase: 'loading' | 'ready' | 'error'
   items: readonly LaterItem[]
   removed: readonly RemovedLaterItem[]   // 最近移出（30 天回收站）
-  pinDisabled: boolean
-  pinPending: boolean      // setPinDisabled 在途
   tagPending: boolean      // renameTag / deleteTag 在途
   summarizing: ReadonlySet<string>  // summarize 在途的会话
   importPending: boolean   // importState 在途
@@ -184,7 +179,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 - `refresh` 从 `getState` 读取运行时 `recovery`；`accept` 不保存它。用户关闭后记录 `dismissedRecoveryKey`，同一 `(skipped, backup)` 不再重复显示，新的恢复则再次提示。
 - `attach(api)` 只设置 api，不自动 refresh；`canRetry()` 仅在有 api 时为真。
 - 批量加标签 / 批量移出由客户端对每个选中会话逐条调用 `setTags` / `setLater`（`Promise.all`，Host 仍串行），因此逐条原子而非整批原子；全部成功才清空选择并提示。
-- `exportState()` 从快照拼出完整 `LaterState`（活跃 + `removed` + `pinDisabled`）；`importState(raw, mode)` 先 `normalizeState`，再调用 Host 并接受返回状态。`setSummary(id, text)` 走同一串行队列，供手动编辑 / 清除简介使用。
+- `exportState()` 从快照拼出 `LaterState`（活跃 + `removed`）；`importState(raw, mode)` 先 `normalizeState`，再调用 Host 并接受返回状态。`setSummary(id, text)` 走同一串行队列，供手动编辑 / 清除简介使用。
 
 ### 6.4 面板行为
 
@@ -198,8 +193,6 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | 最近移出 | 面板上方「最近移出（N）」展开 / 收起；条目按移出时间倒序，带标签与简介；「恢复」调用 `setLater(id, true)`；「永久删除」「清空最近移出」均需二次确认；搜索与标签筛选同样作用于这里的条目 |
 | 导出 / 导入 | 面板底部按钮；导出为浏览器 Blob 下载；选择文件后校验并显示「新增 / 跳过」预览，用户可选「合并导入」或经二次确认「替换现有数据」；文件 > 5 MB 直接拒绝 |
 | 数据恢复提示 | 可关闭的信息横幅，显示跳过数量与备份单元名 |
-| 顶部开关 | `role="switch"` + `aria-checked` + `aria-describedby`；`loading`/`error` 或 `pinPending` 时禁用 |
-| 置顶残留 | `pinDisabled` 且 `pinnedSessionIds` 非空时显示「仍有 N 个置顶未取消」+「重试取消置顶」 |
 | 标签编辑 | 行内展开；提交、计数、上限提示、输入法保护、焦点回收（细节见下） |
 | 标签筛选 / 管理 | 未加标签 + 标签多选（AND）+ 展开 + 管理区 |
 | 多选与批量 | 复选框 + 批量栏：加标签、二次确认移出 |
@@ -226,32 +219,22 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 - 回退语言按 `ctx.locale.getLocale?.() ?? getSnapshot?.()` 的 `active`：`zh*` → 中文，其余（或读取失败）→ 英文。
 - 热重载：基础命名空间被占用注册失败时使用私有命名空间；都失败只 `console.warn`，界面仍用内置 `DICT`。
 
-## 7. 置顶策略（「关闭置顶功能」）
+## 7. 隐藏行内置顶图标（无独立策略）
 
-- 触发点：`store.subscribe(syncPinPolicy)`（本窗口切换、其它窗口同步、启动恢复共用）。
-- **开启**：注册 `pin` 占位器（`id: 'pin'`, `order: 200`, `priority: -1`，渲染 `null`）；订阅 `ctx.workspaces.list`；进入开启态时 `pinGeneration += 1` 并 `reconcilePins(false)`。
-- **关闭**：`pinGeneration += 1`（使在途协程失效）、释放 blocker、取消 watcher、重置 `pinWasDisabled`；不恢复旧置顶。
-- **影子规则**：DSH list 插槽同 `id` + 同 `priority` 重复注册抛错；同 `(slot, id)` 不同 priority 时**数值最低者渲染**；释放后次低（原生）恢复。原生 `pin` 为 `order 200, priority 0`；开关关闭 / 卸载时 dispose 占位器。该规则属半公开契约，升级时需复核。
-- **协调器 `reconcilePins(announceBlocked)`**：
-  - 单飞：运行中收到调用只置 `unpinAgain = true`（以及 `pendingBlockedAnnounce`）；`activePinned` 标记本轮 id，`workspaces.list` 监听只对不在 `activePinned` 中的新置顶回扫 / 提示，忽略自身 unpin 触发的快照更新。
-  - 每轮从 `ctx.workspaces.list.getSnapshot().pinnedSessionIds` 取列表；`readPinnedSessionIds()` 返回 `null` 表示未知（不当空列表），提示「置顶服务暂时不可用」并停止。
-  - 逐个 `await remote.unpinSession({ sessionId })`（`remote = ctx.get('remote.workspace') ?? ctx.remote.workspace`，可选依赖）；每次 await 前后检查 `pinIsActive(generation)`（存活 && 未 disposed && 代数一致 && `pinDisabled === true`）。
-  - 成功计数 `removed`；失败记录 `lastError` 并加入本轮 `failedInPass`，后续迭代跳过；剩余项全部失败即停；每轮结束一次性提示 `取消置顶失败: <message>`。
-  - 无进展（同一 pinned key）或达到 5 轮上限停止；期间有新置顶（`unpinAgain`）则在 finally 以 `setTimeout(0)` 再起一轮，仍受代数 / 开关检查。有新置顶且成功撤销时提示「置顶已关闭，已自动取消置顶」。
-  - `installPinBlocker` 或 watcher 订阅失败：`warnPinPolicy()` 只提示一次「置顶策略未能完全生效…」，其它功能继续。
-- **重试**：`apply` 通过 `pinRetryRef` 把 `reconcilePins(false)` 暴露为面板 `retryPins` prop；仅在开关开启且仍有 pinned 时按钮可见；卸载置空。
+- **固定注册**：`apply` 内无条件调用 `addSlot('sidebar.workspaces.session.row.action', { id: 'pin', order: 200, priority: -1 }, () => null)`；不依赖 Host 状态、存储、locale 或 `ready`，没有开关、没有持久化字段。
+- **影子规则**：DSH list 插槽同 `id` + 同 `priority` 重复注册抛错；同 `(slot, id)` 不同 priority 时**数值最低者渲染**；释放后次低（原生）恢复。原生 `pin` 为 `order 200, priority 0`；插件注册的 `priority: -1` 占位器只渲染 `null`，因此行内置顶图标隐藏；卸载 / 禁用插件或 `dispose` 后原生图标恢复。该规则属半公开契约，升级 DSH 时需复核。
+- **不触碰置顶**：不订阅 `ctx.workspaces` / `workspaces.list`，不注入 `workspaces`，不使用 `remote.workspace`，不调用 `pinSession` / `unpinSession`；已有置顶、会话菜单置顶与新置顶都保持原生行为，没有监听器、撤销协程、提示或重试。
+- **会话菜单**：菜单里的「置顶会话 / 取消置顶」由 DSH 原生提供，插件不注册、不覆盖、不撤销。
+- **注册失败**：`addSlot` 捕获异常并 `console.warn`，置顶图标照常显示，其余插槽、菜单与 Remote 不受影响。
 
 **残余风险**
 
-1. 会话菜单里的原生「置顶会话」仍显示（DSH 无公开移除 API）；点击后由监听器撤销。
-2. 已发出的单次 `unpinSession` RPC 无法取消；关闭开关只阻止后续调用。
-3. 失败后不自动循环重试；需点「重试」或出现新置顶事件。
-4. `remote.workspace`、`ctx.workspaces.list.subscribe` 与插槽 priority 规则为半公开契约；不可用时降级提示，不影响标记。
-5. 同一 Host 混用旧版窗口：旧客户端的写入（缺少 `clientVersion` 或低于 `HOST_API_VERSION`）会被 Host 拒绝并提示刷新页面；不会再静默丢失 `tags`、`summary`、`removed`、`pinDisabled`，但旧窗口读取会在握手阶段提示 Host 版本过旧。
-6. 上限 10000 条；视图层基准（Node，10000 条）：`buildRows` ~1.8ms、`collectTags` ~1.6ms、单次 `filterRows` ~0.2–1.8ms，不含 React 渲染；真实浏览器大列表、深色主题、极窄窗口未实机压测。
-7. 「最近移出」默认保留 30 天，期间被移出的 `sessionId`、标签与简介仍留在本机存储与导出文件中；需要彻底清除时应在到期前删除该 KV 文件或等待自动清理。
-8. 简介由当前默认模型生成；模型提供方可能位于远端，点击生成即把前 6 条用户 / 助手消息的文本片段（每条 ≤1200 码点）发送出去。模型输出可能不准确，插件不额外校验事实正确性。
-9. 导出的 JSON 含会话 ID、标签、简介与回收站条目，不是脱敏文件；分享前应自行检查。
+1. 行内置顶图标隐藏依赖插槽 priority 规则（半公开契约）与原生 `pin` 的 id / order；DSH 调整后可能失效。失效时只 `console.warn`、置顶图标照常显示，不影响其它功能。
+2. 同一 Host 混用旧版窗口：旧客户端的写入（缺少 `clientVersion` 或低于 `HOST_API_VERSION`）会被 Host 拒绝并提示刷新页面；不会静默丢失 `tags`、`summary`、`removed`，但旧窗口读取会在握手阶段提示 Host 版本过旧。
+3. 上限 10000 条；视图层基准（Node，10000 条）：`buildRows` ~1.8ms、`collectTags` ~1.6ms、单次 `filterRows` ~0.2–1.8ms，不含 React 渲染；真实浏览器大列表、深色主题、极窄窗口未实机压测。
+4. 「最近移出」默认保留 30 天，期间被移出的 `sessionId`、标签与简介仍留在本机存储与导出文件中；需要彻底清除时应在到期前删除该 KV 文件或等待自动清理。
+5. 简介由当前默认模型生成；模型提供方可能位于远端，点击生成即把前 6 条用户 / 助手消息的文本片段（每条 ≤1200 码点）发送出去。模型输出可能不准确，插件不额外校验事实正确性。
+6. 导出的 JSON 含会话 ID、标签、简介与回收站条目，不是脱敏文件；分享前应自行检查。
 
 ## 8. 失败模式总表
 
@@ -264,25 +247,21 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | 模型不可用 / 会话无文本内容 / 未标记会话 | `summarize` 返回错误，客户端不写简介、保留旧值 |
 | 旧客户端写入 / 调用 `summarize` | Host 校验 `clientVersion !== HOST_API_VERSION` 后拒绝并提示刷新页面，不写存储 |
 | 导入预览后取消 / 非法文件 / 超过 5 MB | 不调用 Host；非法 JSON / 未知版本 / 超限由客户端先拒绝并提示，状态不变 |
-| 导入替换 | 二次确认后以导入状态替换活跃与最近移出条目（忽略导入的 `pinDisabled`、保留本机开关）；失败保持旧状态 |
+| 导入替换 | 二次确认后以导入状态替换活跃与最近移出条目（忽略旧版导入的 `pinDisabled` 字段）；失败保持旧状态 |
 | 软删除过期 | Host 在打开与每次写入时按 30 天清理；客户端刷新后不再显示；清理不产生用户提示 |
 | 导入文件非法 / 版本未知 | 客户端 `normalizeState` 拒绝并提示；不改变本机状态 |
-| 导入合并 | 新增本机不存在的活跃 / 未过期移出条目；已有 id 跳过；导入的 `pinDisabled` 忽略；返回合并后状态 |
+| 导入合并 | 新增本机不存在的活跃 / 未过期移出条目；已有 id 跳过；旧版导入的 `pinDisabled` 忽略；返回合并后状态 |
 | 写盘失败 | 内存保持旧值，RPC `ok:false`，客户端旧状态保留 + 失败提示 |
 | 并发写 | `writeChain` 串行；同会话 `pending` 阻止重复提交 |
 | Host Remote 未挂载 | `remoteAttached === false` → 错误态；无 api 时不显示「重试」；菜单 / 按钮禁用 |
 | Host 的 `getState` 缺少或低于 `api` 版本 | `remoteApi.getState` 抛 `hostOutdated` → 错误态提示重载插件；Host 重载后重试 / focus 自愈 |
 | 运行中读失败 | 保留 ready 列表，设 `lastError`；下次成功刷新清除 |
 | locale 重复注册 / 热重载 | 私有命名空间回退；`DICT` 兜底；按 `active` 选语言 |
-| 置顶占位器 / watcher 失败 | 提示一次兼容性问题，不崩溃；`pinnedSessionIds` 不可读时提示不可用 |
-| `unpinSession` 失败 / 部分失败 | 保留置顶；失败项本轮不重试；提示失败并显示重试按钮 |
-| 撤销期间出现新置顶 | `activePinned` 识别新增 id → `unpinAgain` 回扫并提示 |
-| 撤销中途关闭开关 / 卸载 | 代数失效；不再发后续 RPC；blocker 恢复；可再次开启 |
 | 会话列表 `pending/loading/error` | 视为未知，不标失效 |
 | 归档 / 失效行 | 保留、排后、可聚焦、点击解释；失效只能移出 |
 | 标签非法 / 超限 / 未标记会话 | 客户端即时校验 + Host 校验拒绝；不写盘、不改旧标签 |
 | 批量加标签有选中会话达上限 | 整批不执行并提示数量；逐条 `setTags` 失败各自报错 |
-| 单个插槽缺失 / 改名 | `console.warn`，其余插槽、菜单、置顶与 Remote 继续注册 |
+| 单个插槽缺失 / 改名 | `console.warn`，其余插槽、菜单与 Remote 继续注册；`pin` 占位器不可用时原生置顶图标照常显示 |
 | 标签编辑中行被移除 | 面板 effect 自动收起编辑区；陈旧筛选 / 管理状态自动清理 |
 
 ## 9. DSH 依赖契约
@@ -292,7 +271,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | 依赖 | 用途 / 关键契约 | 证据 |
 |---|---|---|
 | `@deepseek-ai/cordis@4.3.0` | `Service`、`static inject`、`Service.init`、`ctx.effect`、`ctx.plugin`、`ctx.get` | `test/host-service.test.ts` 真实 Cordis 上下文 |
-| `@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2` | `TypertRemoteService`、`Remote` 标记、`createTypertRemoteInfo`（`./remote-info`）、descriptor 形状 | `TYPERT` 11 个方法断言 + 实机 Remote |
+| `@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2` | `TypertRemoteService`、`Remote` 标记、`createTypertRemoteInfo`（`./remote-info`）、descriptor 形状 | `TYPERT` 10 个方法断言 + 实机 Remote |
 | `zod@4.6.6` | Host schema（`src/typert.ts`） | 构建与 Host 测试 |
 | React（DSH 客户端提供） | `h = React.createElement`；bundle 只 external `react` | `test/artifacts.test.ts`、jsdom |
 | `storage` / `storage.backend.json` | `static inject`；`ctx.storage.backend.get('json')` 返回带 `kv` 的后端 | Host 测试 + 实机 |
@@ -309,16 +288,14 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | `main` / `contextMenu.icon`（keyed） | key `session-later` / `session-later.bookmark` |
 | 标准 hooks | `useSessions` / `useWorkspaces` / `useSessionStatus`；字段形状见下方说明 |
 | `ctx.contextMenus.register` / `notify` | `target: 'session'`，`resolve({ sessionId }, signal)` 返回 `{ id, label, failureLabel?, icon: { key }, run, disabled? }[]`；`notify(text, ok)` 弹 toast |
-| 原生会话菜单 `session.pin` | 由 `dsh-client-ui-workspace` 注册，第三方无法移除；开关开启期间靠监听撤销，无法隐藏菜单项（无 CSS/DOM hack） |
+| 原生会话菜单 `session.pin` | 由 `dsh-client-ui-workspace` 注册；插件不改菜单项，置顶 / 取消置顶始终原生可用 |
 | `ctx.uiWorkspace.openSession(sessionId)` | 打开会话并切回主面板；在 `inject` 中 |
-| `ctx.workspaces.list.getSnapshot()` / `subscribe(listener)` | 读取 `pinnedSessionIds`、`phase`；监听新置顶（仅开关开启时） |
-| `remote.workspace.unpinSession({ sessionId })` | 可选依赖：`ctx.get('remote.workspace') ?? ctx.remote.workspace`；返回 `{ ok, value: { pinnedSessionIds } }` / `{ ok:false, error }`；成功会更新 `pinnedSessionIds` |
 | `sessionQuery.readSurface(sessionId)` | Host 可选依赖：返回 `{ events, ... }`；`events` 中 `user/message` 的 data 为 `UserMessage`（`content` 为 blocks），`assistant/message` 的 `data.message` 为 `AssistantMessage`；只取 text block；失败回退到实时 `sessions.get(id).deriveMessages()` |
 | `ctx.llm.prepareCall(config, signal)` / `call.stream(options)` | Host 可选依赖：`config` 含 `provider`/`model`/`reasoningEffort?`/`maxTokens`；`stream` 产生 `text-delta` 与 `finish` chunk；`error`/`aborted` finish 作为失败抛出 |
 | `agentDefaultModel.currentSelection()` | Host 可选依赖：返回 `{ provider, model, reasoningEffort? }`；缺失或为空时 `summarize` 报「当前没有可用的默认模型」 |
 | `ctx.locale.register(ns, { zh, en })` / `bind(ns)` | 返回 disposer；重复 `ns + locale` 抛错；未命中返回 key；用私有命名空间回退 |
 | `ctx.locale.getLocale?.()` / `getSnapshot?.()` | 返回 `{ active, locales, revision }`；回退语言依据 `active` |
-| `ctx.remote.$mount({ package, descriptors })` | descriptors 11 个，`namespace`/`service` 均为 `sessionLater`；卸载函数可释放；`remote.sessionLater` 方法表由 Client 的 descriptor 安装 |
+| `ctx.remote.$mount({ package, descriptors })` | descriptors 10 个，`namespace`/`service` 均为 `sessionLater`；卸载函数可释放；`remote.sessionLater` 方法表由 Client 的 descriptor 安装 |
 | 主题 token | `--dsw-alias-bg-base`、`-bg-layer-1/2`、`-border-l1/l2`、`-brand-primary`、`-label-primary/secondary`、`-state-error/success/warn-primary` |
 | 模块加载 | `window.__ModuleLoader__.load({ id, factory })`；factory 仅 require `react` |
 | `package.json` | `exports`（`.`、`./client`、`./typert`、`./locale/*.json`、`./icon`、`./package.json`）；`dsh.bundle.patch`；`dsh.client`（`platform: 'web'`、`immediately: true`、`inject` 列表）；`files` 白名单；`engines` |
@@ -346,9 +323,9 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 
 演进规则：
 
-- **version 1 内可加可选字段**（如 `pinDisabled`、`tags`、`summary`、`removed`）：旧数据缺字段可读；有值才写入；所有读取方容忍缺失。写操作与 `summarize` 必须携带 `clientVersion`，Host 拒绝旧客户端的写入（见 §5），升级后刷新所有窗口即可。
+- **version 1 内可加 / 移除可选字段**（如 `tags`、`summary`、`removed`）：旧数据缺字段可读；有值才写入；移除字段（如 0.8.0 的 `pinDisabled`）时旧数据读取忽略该字段、下次写入丢弃，所有读取方容忍缺失。写操作与 `summarize` 必须携带 `clientVersion`，Host 拒绝旧客户端的写入（见 §5），升级后刷新所有窗口即可。
 - **破坏性变更**：bump `LaterState.version`，在 `store.open` 做显式迁移或保持旧字段兼容；同步 `shared.ts`、`typert.ts`、Client schema、`store.ts`、测试与本文。
-- **新增 Remote 方法**：同步更新 `index.ts`、`typert.ts`、`shared.ts`（bump `HOST_API_VERSION`）、`client.ts`（descriptors / `remoteApi`）、`later-client-store.ts`、Host 与 client-apply 测试、升级清单；发布后需重载 Host。
+- **新增 / 移除 Remote 方法**：同步更新 `index.ts`、`typert.ts`、`shared.ts`（bump `HOST_API_VERSION`）、`client.ts`（descriptors / `remoteApi`）、`later-client-store.ts`、Host 与 client-apply 测试、升级清单；发布后必须完全退出并重开 DSH（见 §5 的 Typert 缓存说明）。
 - **DSH 升级**：先核对依赖契约，再跑全量测试与实机回归，通过后才更新 `engines.dsh` 与精确依赖版本。
 - **混用版本**：Host 写入串行、操作是增量（`setLater`/`setTags` 等基于 Host 当前状态），后写者覆盖；客户端以 Host 返回为准，`BroadcastChannel` + focus 收敛。不要长期共存不同版本的窗口。
 
@@ -356,32 +333,32 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 
 | 文件 | 主要覆盖 |
 |---|---|
-| `test/store.test.ts`（32） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、`pinDisabled`、关闭 / 重开 |
-| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十一个方法、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery` |
+| `test/store.test.ts`（32） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、忽略 / 丢弃旧版 `pinDisabled`、关闭 / 重开 |
+| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十个方法（且不暴露 `setPinDisabled`）、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery`、旧版 `pinDisabled` 忽略 |
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
-| `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setPinDisabled` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态 |
-| `test/client-apply.test.ts`（32） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、置顶开关与重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、Client/Host descriptor 一致性 |
-| `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、11 个 descriptor、文件白名单、locale 元数据 |
+| `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态、旧版 `pinDisabled` 不进入快照 / 导出 |
+| `test/client-apply.test.ts`（27） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |
+| `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。
-- CI：`.github/workflows/ci.yml` 在 push `main` 与 PR 时执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm build`、`pnpm test`、`npm pack --dry-run`。
+- CI：`.github/workflows/ci.yml` 在 push `main` 与 PR 时执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm build`、`pnpm test`，并用 `npm pack --dry-run --json` 校验 tarball 文件白名单。
 - 视图层 10000 条基准见第 7 节；真实浏览器渲染未压测。
 
 ## 12. 升级与排查
 
 1. 读 DSH 升级说明与变更；记录旧 / 新版本、插件版本与 profile 安装方式，保留可回退版本。
-2. 对照第 9 节检查依赖契约（`static inject`、Typert / KV API、插槽名与原生 `pin` 的 order/priority、hooks 字段、locale、contextMenus、`remote.workspace`、主题 token、manifest）。
+2. 对照第 9 节检查依赖契约（`static inject`、Typert / KV API、插槽名与原生 `pin` 的 order/priority、hooks 字段、locale、contextMenus、主题 token、manifest）。
 3. 执行 `pnpm install --frozen-lockfile && pnpm typecheck && pnpm test`；在 `packages/dsh-session-later` 执行 `npm pack --dry-run`。
 4. 按 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md) 做加载检查与实机回归。
 5. 通过后更新 `engines.dsh`、依赖版本、本文基线与测试计数；在 `CHANGELOG.md` 记录升级适配。
 
-常见症状（入口消失、错误态、置顶按钮仍在、标签异常等）见 [UPGRADE-CHECKLIST.md 第 6 节](./UPGRADE-CHECKLIST.md#6-常见故障速查)。
+常见症状（入口消失、错误态、行内置顶图标未隐藏、标签异常等）见 [UPGRADE-CHECKLIST.md 第 6 节](./UPGRADE-CHECKLIST.md#6-常见故障速查)。
 
 ## 13. 变更检查清单
 
 - [ ] 是否触碰第 3.2 节不变量？触碰时同步 README / GUIDE「隐私与数据」、locale 描述、`CHANGELOG.md` 与本文。
 - [ ] 存储字段变化：`shared.ts`、`store.ts`、`typert.ts`、Client schema、测试与迁移策略同步。
 - [ ] Remote 变化：Host / Client descriptor、`HOST_API_VERSION`、测试、升级清单；提醒重载 Host。
-- [ ] UI / 置顶策略变化：jsdom 测试覆盖正常、失败、竞态、清理；检查键盘可达性与 `aria-*`。
+- [ ] UI / 插槽覆盖变化：jsdom 测试覆盖正常、插槽失败、清理与原生恢复；检查键盘可达性与 `aria-*`。
 - [ ] 依赖 / DSH 版本变化：更新 `package.json`、`engines`、第 9 节与清单基线，并实机回归。
 - [ ] 运行 `pnpm typecheck`、`pnpm test`、`npm pack --dry-run`、`git diff --check`。

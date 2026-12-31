@@ -42,7 +42,7 @@ pnpm test          # 自动构建后运行全部 Vitest
 
 ## 发布状态
 
-- 当前工作区版本：`0.7.0`（尚未发布）；GitHub 仓库已公开。
+- 当前工作区版本：`0.8.0`（尚未发布）；GitHub 仓库已公开。
 - npm：[`dsh-session-later`](https://www.npmjs.com/package/dsh-session-later) 已发布，`latest` = `0.4.1`。
 - 市场收录尚未提交；后续发布步骤见 `.local/PUBLISHING.md`（不入库），发布检查见 [AGENTS.md](AGENTS.md)。
 

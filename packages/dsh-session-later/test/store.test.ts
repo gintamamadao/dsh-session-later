@@ -101,12 +101,10 @@ describe('normalizeState', () => {
     expect(() => normalizeState({ version: 1, items })).toThrow()
   })
 
-  it('accepts the optional pinDisabled switch and rejects non-boolean values', () => {
-    expect(normalizeState({ version: 1, items: [], pinDisabled: true, api: 2 })).toEqual({ version: 1, items: [], pinDisabled: true })
-    expect(normalizeState({ version: 1, items: [], pinDisabled: true })).toEqual({ version: 1, items: [], pinDisabled: true })
-    expect(normalizeState({ version: 1, items: [], pinDisabled: false })).toEqual({ version: 1, items: [] })
-    expect(() => normalizeState({ version: 1, items: [], pinDisabled: 'yes' })).toThrow()
-    expect(sameState({ version: 1, items: [], pinDisabled: true }, { version: 1, items: [] })).toBe(false)
+  it('ignores the legacy pinDisabled field left by older versions', () => {
+    expect(normalizeState({ version: 1, items: [], pinDisabled: true, api: 2 })).toEqual({ version: 1, items: [] })
+    expect(normalizeState({ version: 1, items: [], pinDisabled: 'yes' })).toEqual({ version: 1, items: [] })
+    expect(sameState({ version: 1, items: [] }, { version: 1, items: [] })).toBe(true)
   })
 
   it('accepts canonical tags and rejects malformed stored tags', () => {
@@ -182,7 +180,9 @@ describe('normalizeState', () => {
       items: [{ sessionId: 'good', markedAt: 10, tags: ['ok'], summary: '摘要' }],
       removed: [{ sessionId: 'old', markedAt: 5, removedAt: 6 }],
     })
-    expect(result.skipped).toBe(4)
+    // The legacy top-level pinDisabled field is ignored, not counted as damage.
+    expect(result.skipped).toBe(3)
+    expect(result.state).not.toHaveProperty('pinDisabled')
     expect(() => recoverState({ version: 2, items: [] })).toThrow(/版本不兼容|已损坏/)
     expect(() => recoverState({ version: 1, items: 'nope' })).toThrow(/版本不兼容|已损坏/)
   })
@@ -252,37 +252,26 @@ describe('SessionLaterStore', () => {
     await store.close()
   })
 
-  it('persists the pin switch without touching Later marks', async () => {
+  it('drops a legacy pinDisabled field on the next write without touching Later marks', async () => {
     const backend = new MemoryBackend()
-    const store = await SessionLaterStore.open(backend)
-    await store.setLater('a', true, 100)
-    expect(await store.setPinDisabled(true)).toEqual({
+    backend.saved = {
       version: 1,
       items: [{ sessionId: 'a', markedAt: 100 }],
       pinDisabled: true,
-    })
-    expect(backend.saved).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 100 }], pinDisabled: true })
-    // Idempotent: no extra write when the switch already holds its value.
-    const writes = backend.units[0].writeCount
-    await store.setPinDisabled(true)
-    expect(backend.units[0].writeCount).toBe(writes)
-    // Marks can still change while pinning is off.
+    }
+    const store = await SessionLaterStore.open(backend)
+    expect(store.snapshot()).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 100 }] })
     await store.setLater('b', true, 200)
-    expect(store.snapshot().pinDisabled).toBe(true)
-    expect(store.snapshot().items.map((item) => item.sessionId)).toEqual(['b', 'a'])
+    expect(backend.saved).toEqual({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
+    })
     await store.close()
     const reopened = await SessionLaterStore.open(backend)
     expect(reopened.snapshot()).toEqual({
       version: 1,
       items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
-      pinDisabled: true,
     })
-    expect(await reopened.setPinDisabled(false)).toEqual({
-      version: 1,
-      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
-    })
-    expect(reopened.snapshot().pinDisabled).toBeUndefined()
-    await expect(reopened.setPinDisabled('yes' as unknown as boolean)).rejects.toThrow('布尔值')
     await reopened.close()
   })
 
@@ -302,15 +291,12 @@ describe('SessionLaterStore', () => {
     expect(await store.setTags('a', ['工作', '等待', 'Work'])).toEqual(store.snapshot())
     expect(backend.units[0].writeCount).toBe(writes)
     // Other writes keep the tags.
-    await store.setPinDisabled(true)
-    expect(store.snapshot().items[0].tags).toEqual(['工作', '等待', 'Work'])
     await store.setLater('b', true, 200)
     expect(store.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toEqual(['工作', '等待', 'Work'])
     // An empty list removes the tags field entirely.
     expect(await store.setTags('a', [])).toEqual({
       version: 1,
       items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
-      pinDisabled: true,
     })
     expect(store.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toBeUndefined()
     // Unmarking keeps a soft-deleted entry with its tags; re-marking restores them.
@@ -474,12 +460,11 @@ describe('SessionLaterStore', () => {
     await store.close()
   })
 
-  it('merges an exported state without overwriting local entries or the pin switch', async () => {
+  it('merges an exported state without overwriting local entries and ignores legacy pin fields', async () => {
     const { store } = await openStore()
     await store.setLater('a', true, 100)
     await store.setTags('a', ['本地'])
     await store.setSummary('a', '本地摘要')
-    await store.setPinDisabled(true)
     const merged = await store.importState({
       version: 1,
       items: [
@@ -496,7 +481,7 @@ describe('SessionLaterStore', () => {
       sessionId: 'b', markedAt: 2000, tags: ['导入'],
     })
     expect(merged.removed?.map((item) => item.sessionId)).toEqual(['old'])
-    expect(merged.pinDisabled).toBe(true)
+    expect(merged).not.toHaveProperty('pinDisabled')
     await expect(store.importState({ version: 9, items: [] })).rejects.toThrow(/版本不兼容|已损坏/)
     await store.close()
   })
@@ -524,10 +509,9 @@ describe('SessionLaterStore', () => {
     await store.close()
   })
 
-  it('replaces the imported state while keeping the local pin switch, and rejects an invalid mode', async () => {
+  it('replaces the imported state, ignores legacy pin fields, and rejects an invalid mode', async () => {
     const { store } = await openStore()
     await store.setLater('keep', true, 100)
-    await store.setPinDisabled(true)
     const replaced = await store.importState({
       version: 1,
       items: [{ sessionId: 'new', markedAt: 200, tags: ['导入'] }],
@@ -537,8 +521,8 @@ describe('SessionLaterStore', () => {
     expect(replaced).toMatchObject({
       items: [{ sessionId: 'new', markedAt: 200, tags: ['导入'] }],
       removed: [expect.objectContaining({ sessionId: 'trash' })],
-      pinDisabled: true,
     })
+    expect(replaced).not.toHaveProperty('pinDisabled')
     await expect(store.importState({ version: 1, items: [] }, 'bogus' as any)).rejects.toThrow('导入模式无效')
     await store.close()
   })

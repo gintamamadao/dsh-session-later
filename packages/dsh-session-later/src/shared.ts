@@ -17,7 +17,7 @@ export const STORAGE_UNIT = 'session_later'
  * namespace methods are installed from its own descriptors, so object shape
  * checks cannot detect an old Host; this handshake can.
  */
-export const HOST_API_VERSION = 4
+export const HOST_API_VERSION = 5
 /** Returned by Host write methods when the caller's client build is older than this Host. */
 export const STALE_CLIENT_MESSAGE = '插件已更新，请刷新页面后再操作'
 
@@ -65,8 +65,6 @@ export interface LaterState {
   readonly items: readonly LaterItem[]
   /** Soft-deleted marks kept for restore; absent when empty. */
   readonly removed?: readonly RemovedLaterItem[]
-  /** When true, the plugin hides native pinning and keeps the pin set empty. Omitted while false. */
-  readonly pinDisabled?: boolean
 }
 
 /** Runtime-only report about a partial recovery performed when the Host opened its store. */
@@ -172,7 +170,6 @@ function normalizeStoredTags(raw: unknown): readonly string[] | undefined {
 
 export function sameState(a: LaterState, b: LaterState): boolean {
   if (a === b) return true
-  if ((a.pinDisabled === true) !== (b.pinDisabled === true)) return false
   if (!sameItemList(a.items, b.items)) return false
   if (!sameRemovedList(a.removed, b.removed)) return false
   return true
@@ -246,8 +243,6 @@ export function normalizeState(saved: unknown): LaterState {
   if (saved.version !== 1) throw new Error(CORRUPT_MESSAGE)
   if (!Array.isArray(saved.items)) throw new Error(CORRUPT_MESSAGE)
   if (saved.items.length > MAX_LATER_SESSIONS) throw new Error(CORRUPT_MESSAGE)
-  const pinDisabled = saved.pinDisabled
-  if (pinDisabled !== undefined && typeof pinDisabled !== 'boolean') throw new Error(CORRUPT_MESSAGE)
   const seen = new Set<string>()
   const items: LaterItem[] = []
   for (const raw of saved.items) {
@@ -270,7 +265,6 @@ export function normalizeState(saved: unknown): LaterState {
     version: 1,
     items,
     ...(removed.length > 0 ? { removed } : {}),
-    ...(pinDisabled === true ? { pinDisabled: true } : {}),
   }
 }
 
@@ -293,8 +287,6 @@ export function recoverState(saved: unknown): RecoveredState {
   if (!Array.isArray(saved.items)) throw new Error(CORRUPT_MESSAGE)
   if (saved.items.length > MAX_LATER_SESSIONS) throw new Error(CORRUPT_MESSAGE)
   let skipped = 0
-  const pinDisabled = saved.pinDisabled
-  if (pinDisabled !== undefined && typeof pinDisabled !== 'boolean') skipped += 1
   const seen = new Set<string>()
   const items: LaterItem[] = []
   for (const raw of saved.items) {
@@ -329,7 +321,6 @@ export function recoverState(saved: unknown): RecoveredState {
       version: 1,
       items,
       ...(removed.length > 0 ? { removed } : {}),
-      ...(pinDisabled === true ? { pinDisabled: true } : {}),
     },
     skipped,
   }

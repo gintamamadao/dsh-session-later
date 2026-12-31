@@ -16,10 +16,6 @@ export interface LaterClientSnapshot {
   readonly items: readonly LaterItem[]
   /** Soft-deleted marks that can still be restored. */
   readonly removed: readonly RemovedLaterItem[]
-  /** Host-persisted switch: when true the plugin disables native pinning. */
-  readonly pinDisabled: boolean
-  /** A setPinDisabled call is in flight. */
-  readonly pinPending: boolean
   /** A renameTag/deleteTag call is in flight. */
   readonly tagPending: boolean
   /** Initial load failure; the panel offers a retry. */
@@ -40,7 +36,6 @@ export interface LaterClientSnapshot {
 export interface LaterApi {
   getState(): Promise<unknown>
   setLater(sessionId: string, later: boolean): Promise<unknown>
-  setPinDisabled(disabled: boolean): Promise<unknown>
   setTags(sessionId: string, tags: readonly string[]): Promise<unknown>
   renameTag(from: string, to: string): Promise<unknown>
   deleteTag(tag: string): Promise<unknown>
@@ -86,8 +81,6 @@ export class LaterClientStore {
     phase: 'loading' as LaterPhase,
     items: Object.freeze([]) as readonly LaterItem[],
     removed: Object.freeze([]) as readonly RemovedLaterItem[],
-    pinDisabled: false,
-    pinPending: false,
     tagPending: false,
     error: null,
     lastError: null,
@@ -165,14 +158,12 @@ export class LaterClientStore {
       version: 1,
       items: previous.items,
       ...(previous.removed.length > 0 ? { removed: previous.removed } : {}),
-      ...(previous.pinDisabled ? { pinDisabled: true } : {}),
     }, state)
     if (!changed && previous.phase === 'ready' && previous.error === null && (!clearLastError || previous.lastError === null)) return
     this.publish({
       phase: 'ready',
       items: state.items,
       removed: state.removed ?? [],
-      pinDisabled: state.pinDisabled === true,
       error: null,
       lastError: clearLastError ? null : previous.lastError,
     })
@@ -222,7 +213,6 @@ export class LaterClientStore {
       version: 1,
       items: current.items,
       ...(current.removed.length > 0 ? { removed: current.removed } : {}),
-      ...(current.pinDisabled ? { pinDisabled: true } : {}),
     }
   }
 
@@ -333,30 +323,6 @@ export class LaterClientStore {
         return false
       } finally {
         this.changePending(sessionId, -1)
-      }
-    })
-  }
-
-  /** Turn native pinning off or back on; persists through the Host. */
-  setPinDisabled(disabled: boolean): Promise<boolean> {
-    if (typeof disabled !== 'boolean') return Promise.resolve(false)
-    if (this.api === null) return Promise.resolve(false)
-    if (this.snapshot.pinPending) return Promise.resolve(false)
-    const api = this.api
-    this.publish({ pinPending: true })
-    return this.enqueue(async () => {
-      try {
-        const state = normalizeState(await api.setPinDisabled(disabled))
-        this.accept(state, true)
-        this.onMutated()
-        return true
-      } catch (error) {
-        const message = errorMessage(error)
-        this.publish({ lastError: message })
-        this.notify(message, false)
-        return false
-      } finally {
-        this.publish({ pinPending: false })
       }
     })
   }

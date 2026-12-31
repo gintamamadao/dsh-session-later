@@ -32,7 +32,7 @@ function useLater(store: LaterClientStore): LaterClientSnapshot {
 }
 
 export function LaterPanel(props: any): React.ReactNode {
-  const { store, tr, notify, openSession, retryPins } = props
+  const { store, tr, notify, openSession } = props
   const snapshot = useLater(store)
   // The slot contract supplies these snapshot hooks; staying tolerant here
   // keeps the panel usable if a Host revision omits one of them.
@@ -109,7 +109,6 @@ export function LaterPanel(props: any): React.ReactNode {
   const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds])
   const selectedRows = React.useMemo(() => allRows.filter((row) => selectedSet.has(row.sessionId)), [allRows, selectedSet])
   const bulkBusy = snapshot.tagPending || selectedRows.some((row) => snapshot.pending.has(row.sessionId))
-  const pinnedCount = Array.isArray(workspaces?.pinnedSessionIds) ? workspaces.pinnedSessionIds.length : 0
 
   // Close the tag editor if its row disappears (removed here or in another window).
   React.useEffect(() => {
@@ -709,36 +708,6 @@ export function LaterPanel(props: any): React.ReactNode {
     }))
   }
 
-  const pinSwitch = h('div', { className: 'dsl-pin-switch-row' },
-    h('div', { className: 'dsl-pin-switch-text' },
-      h('span', { className: 'dsl-pin-switch-title' }, t('pinToggleTitle')),
-      h('span', { className: 'dsl-pin-switch-hint', id: 'dsl-pin-switch-hint' }, t('pinToggleHint')),
-      snapshot.pinDisabled && pinnedCount > 0
-        ? h('div', { className: 'dsl-pin-retry' },
-          h('span', null, fill(t('pinRetryHint'), { count: pinnedCount })),
-          h('button', {
-            type: 'button', className: 'dsl-text-button',
-            disabled: snapshot.pinPending || snapshot.phase !== 'ready',
-            onClick: () => { try { retryPins?.() } catch (error) { console.warn('[session-later] pin retry unavailable:', error) } },
-          }, t('pinRetry')))
-        : null),
-    h('button', {
-      type: 'button',
-      role: 'switch',
-      className: 'dsl-switch',
-      'aria-checked': snapshot.pinDisabled ? 'true' : 'false',
-      'aria-label': t('pinToggleAria'),
-      'aria-describedby': 'dsl-pin-switch-hint',
-      title: t('pinToggleAria'),
-      disabled: snapshot.pinPending || snapshot.phase !== 'ready',
-      onClick: () => {
-        const next = !snapshot.pinDisabled
-        void store.setPinDisabled(next).then((ok: boolean) => {
-          if (ok) notify(t(next ? 'pinDisableToast' : 'pinEnableToast'), true)
-        })
-      },
-    }, h('span', { className: 'dsl-switch-thumb', 'aria-hidden': 'true' })))
-
   const recoveryNotice = snapshot.recovery !== null
     ? h('div', { className: 'dsl-banner', role: 'status' },
       h('span', { className: 'dsl-banner-text' },
@@ -778,7 +747,6 @@ export function LaterPanel(props: any): React.ReactNode {
           ? h('span', { className: 'dsl-count', title: fill(t('countUnit'), { count: total }) },
             total > 99 ? '99+' : String(total))
           : null),
-      pinSwitch,
       removedToggleRow,
       total > 0
         ? h('div', { className: 'dsl-toolbar' },

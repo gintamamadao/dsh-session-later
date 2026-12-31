@@ -14,7 +14,6 @@ class FakeApi implements LaterApi {
   calls: string[] = []
   getStateImpl: () => Promise<unknown> = async () => state()
   setLaterImpl: (sessionId: string, later: boolean) => Promise<unknown> = async () => state()
-  setPinDisabledImpl: (disabled: boolean) => Promise<unknown> = async (disabled) => ({ ...state(), ...(disabled ? { pinDisabled: true } : {}) })
   setTagsImpl: (sessionId: string, tags: readonly string[]) => Promise<unknown> = async (sessionId, tags) => ({
     version: 1,
     items: [{ sessionId, markedAt: 1000, ...(tags.length > 0 ? { tags: [...tags] } : {}) }],
@@ -34,7 +33,6 @@ class FakeApi implements LaterApi {
   clearRemovedImpl: () => Promise<unknown> = async () => ({ version: 1, items: [] })
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
-  setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
   setTags(sessionId: string, tags: readonly string[]) { this.calls.push(`setTags:${sessionId}:${tags.join(',')}`); return this.setTagsImpl(sessionId, tags) }
   renameTag(from: string, to: string) { this.calls.push(`renameTag:${from}:${to}`); return this.renameTagImpl(from, to) }
   deleteTag(tag: string) { this.calls.push(`deleteTag:${tag}`); return this.deleteTagImpl(tag) }
@@ -177,7 +175,6 @@ describe('LaterClientStore', () => {
     const notify = vi.fn()
     const store = new LaterClientStore(notify)
     expect(await store.setLater('a', true)).toBe(false)
-    expect(await store.setPinDisabled(true)).toBe(false)
     expect(notify).not.toHaveBeenCalled()
     await store.refresh()
     expect(store.getSnapshot().phase).toBe('loading')
@@ -193,39 +190,15 @@ describe('LaterClientStore', () => {
     expect(changes).toHaveBeenCalledTimes(1)
   })
 
-  it('updates and persists the pin switch through the serial queue', async () => {
+  it('drops a legacy pinDisabled field from Host snapshots and exports', async () => {
     const api = new FakeApi()
-    const gate = deferred<unknown>()
-    api.setPinDisabledImpl = () => gate.promise
+    api.getStateImpl = async () => ({ ...state('a'), pinDisabled: true })
     const store = new LaterClientStore()
     store.attach(api)
     await store.refresh()
-    expect(store.getSnapshot().pinDisabled).toBe(false)
-    expect(store.getSnapshot().pinPending).toBe(false)
-
-    const toggling = store.setPinDisabled(true)
-    expect(store.getSnapshot().pinPending).toBe(true)
-    // A second toggle is ignored while the first is in flight.
-    expect(await store.setPinDisabled(false)).toBe(false)
-    await Promise.resolve()
-    expect(api.calls).toEqual(['getState', 'setPinDisabled:true'])
-
-    gate.resolve({ version: 1, items: [], pinDisabled: true })
-    expect(await toggling).toBe(true)
-    expect(store.getSnapshot()).toMatchObject({ phase: 'ready', pinDisabled: true, pinPending: false })
-
-    // Another window changing the Host state is mirrored by a refresh.
-    api.getStateImpl = async () => ({ version: 1, items: [], pinDisabled: true })
-    await store.refresh()
-    expect(store.getSnapshot().pinDisabled).toBe(true)
-    api.getStateImpl = async () => ({ version: 1, items: [] })
-    await store.refresh()
-    expect(store.getSnapshot().pinDisabled).toBe(false)
-
-    // Failures keep the previous switch value and report the reason.
-    api.setPinDisabledImpl = async () => { throw new Error('pin unavailable') }
-    expect(await store.setPinDisabled(true)).toBe(false)
-    expect(store.getSnapshot()).toMatchObject({ pinDisabled: false, pinPending: false, lastError: 'pin unavailable' })
+    expect(store.getSnapshot().phase).toBe('ready')
+    expect(store.getSnapshot()).not.toHaveProperty('pinDisabled')
+    expect(store.exportState()).toEqual(state('a'))
   })
 
   it('updates tags through the serial queue and keeps the old tags on failure', async () => {
@@ -349,7 +322,6 @@ describe('LaterClientStore', () => {
           { sessionId: 'b', markedAt: 2000, tags: ['导入'] },
         ],
         removed: [{ sessionId: 'old', markedAt: 800, removedAt: 9000 }],
-        pinDisabled: true,
       })
       return {
         version: 1,
@@ -367,7 +339,7 @@ describe('LaterClientStore', () => {
     expect(store.getSnapshot().items.map((item) => item.sessionId)).toEqual(['a', 'b'])
     expect(store.getSnapshot().items[0].summary).toBe('已有摘要')
     expect(store.getSnapshot().removed.map((item) => item.sessionId)).toEqual(['gone', 'old'])
-    expect(store.getSnapshot().pinDisabled).toBe(false)
+    expect(store.getSnapshot()).not.toHaveProperty('pinDisabled')
     expect(api.calls).toContain('importState:merge')
 
     expect(await store.importState({ version: 2, items: [] })).toBe(false)
