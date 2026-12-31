@@ -3,25 +3,35 @@ import { describe, expect, it } from 'vitest'
 import { apply } from '../src/index.js'
 
 /** A real Cordis root context with an in-memory stand-in for DSH's JSON KV backend. */
-function createHost(initial: unknown = null) {
+function createHost(initial: unknown = null, extraServices: Record<string, unknown> = {}) {
   let saved: unknown = initial
+  const backups = new Map<string, unknown>()
   let openCount = 0
   let closeCount = 0
   let failNextWrite = false
-  const unit = {
-    async loadAll() { return { tables: {}, global: saved === null ? undefined : structuredClone(saved) } },
-    async setGlobal(value: unknown) {
-      if (failNextWrite) { failNextWrite = false; throw new Error('disk full') }
-      saved = structuredClone(value)
-    },
-    async close() { closeCount += 1 },
-  }
   const jsonBackend = {
     kv: {
       async open(descriptor: any) {
-        expect(descriptor).toEqual({ name: 'session_later', version: 1, tables: [], hasGlobal: true })
-        openCount += 1
-        return unit
+        const main = descriptor.name === 'session_later'
+        if (main) {
+          expect(descriptor).toEqual({ name: 'session_later', version: 1, tables: [], hasGlobal: true })
+          openCount += 1
+        } else {
+          expect(descriptor.name).toMatch(/^session_later_backup_/)
+          expect(descriptor).toMatchObject({ version: 1, tables: [], hasGlobal: true })
+        }
+        return {
+          async loadAll() {
+            const value = main ? saved : backups.get(descriptor.name)
+            return { tables: {}, global: value === null || value === undefined ? undefined : structuredClone(value) }
+          },
+          async setGlobal(value: unknown) {
+            if (main && failNextWrite) { failNextWrite = false; throw new Error('disk full') }
+            if (main) saved = structuredClone(value)
+            else backups.set(descriptor.name, structuredClone(value))
+          },
+          async close() { if (main) closeCount += 1 },
+        }
       },
     },
   }
@@ -29,9 +39,11 @@ function createHost(initial: unknown = null) {
   ctx.provide('storage', { backend: { get: (name: string) => { expect(name).toBe('json'); return jsonBackend } } })
   ctx.provide('storage.backend.json', jsonBackend)
   ctx.provide('typert', {})
+  for (const [key, value] of Object.entries(extraServices)) ctx.provide(key as any, value)
   return {
     ctx,
     read: () => saved,
+    backups,
     failNextWrite() { failNextWrite = true },
     stats: () => ({ openCount, closeCount }),
   }
@@ -50,19 +62,26 @@ describe('Host service in a real Cordis context', () => {
     expect(service).toBeTruthy()
     expect(typeof service.getState).toBe('function')
     expect(typeof service.setLater).toBe('function')
+    expect(typeof service.setSummary).toBe('function')
+    expect(typeof service.summarize).toBe('function')
+    expect(typeof service.importState).toBe('function')
     expect(service.typertRemote).toMatchObject({ serviceKey: 'sessionLater', namespace: 'sessionLater' })
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 0 })
-    expect(service.getState()).toEqual({ version: 1, items: [], api: 2 })
+    expect(service.getState()).toEqual({ version: 1, items: [], api: 3 })
 
     const marked = await service.setLater('session-alpha', true)
     expect(marked.items).toHaveLength(1)
     expect(marked.items[0].sessionId).toBe('session-alpha')
     expect(host.read()).toEqual(marked)
 
-    // Idempotent and removable.
+    // Idempotent re-mark keeps one entry.
     expect(await service.setLater('session-alpha', true)).toEqual(marked)
-    expect(await service.setLater('session-alpha', false)).toEqual({ version: 1, items: [] })
-    expect(service.getState()).toEqual({ version: 1, items: [], api: 2 })
+
+    // Removing is a soft delete: the entry moves to the recycle bin.
+    const removed = await service.setLater('session-alpha', false)
+    expect(removed.items).toEqual([])
+    expect(removed.removed).toEqual([expect.objectContaining({ sessionId: 'session-alpha' })])
+    expect(service.getState()).toMatchObject({ version: 1, items: [], api: 3 })
 
     // A storage failure rejects the method and leaves the visible state untouched.
     await service.setLater('session-beta', true)
@@ -139,13 +158,110 @@ describe('Host service in a real Cordis context', () => {
     await fiber2.dispose()
   })
 
-  it('refuses to start with corrupted data and keeps the stored value intact', async () => {
-    const corrupt = { version: 1, items: [{ sessionId: 'x', markedAt: -1 }] }
+  it('recovers a damaged known-version state, backs it up, and reports the recovery', async () => {
+    const corrupt = {
+      version: 1,
+      items: [
+        { sessionId: 'good', markedAt: 10 },
+        { sessionId: 'x', markedAt: -1 },
+      ],
+    }
     const host = createHost(corrupt)
-    host.ctx.plugin({ name: 'host-test-corrupt', apply })
+    const fiber = host.ctx.plugin({ name: 'host-test-recover', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    expect(service).toBeTruthy()
+    const state = service.getState()
+    expect(state.items).toEqual([{ sessionId: 'good', markedAt: 10 }])
+    expect(state.recovery).toMatchObject({ skipped: 1 })
+    expect(state.recovery.backup).toMatch(/^session_later_backup_/)
+    expect(host.backups.get(state.recovery.backup)).toEqual(corrupt)
+    expect(host.read()).toEqual({ version: 1, items: [{ sessionId: 'good', markedAt: 10 }] })
+    await fiber.dispose()
+    await settle()
+  })
+
+  it('still refuses unknown data versions and keeps the stored value intact', async () => {
+    const unknown = { version: 2, items: [] }
+    const host = createHost(unknown)
+    host.ctx.plugin({ name: 'host-test-unknown', apply })
     await settle()
     expect(host.ctx.get('sessionLater')).toBeUndefined()
-    expect(host.read()).toEqual(corrupt)
-    expect(host.stats().closeCount).toBe(1)
+    expect(host.read()).toEqual(unknown)
+    expect(host.backups.size).toBe(0)
+  })
+
+  it('summarizes the first six owner/assistant messages with the default model and stores the result', async () => {
+    const events: any[] = []
+    for (let index = 1; index <= 7; index += 1) {
+      if (index % 2 === 1) {
+        events.push({ type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: `消息${index}` }] } })
+      } else {
+        events.push({
+          type: 'assistant/message',
+          data: { role: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `消息${index}` }] } },
+        })
+      }
+      events.push({ type: 'tool/result', data: { message: { role: 'tool', content: [{ type: 'text', text: `工具结果${index}` }] } } })
+    }
+    const captured: any[] = []
+    const llm = {
+      async prepareCall(config: any) {
+        return {
+          config,
+          async *stream(options: any) {
+            captured.push(options)
+            yield { type: 'text-delta', text: ' 摘要' }
+            yield { type: 'text-delta', text: '内容 ' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+        }
+      },
+      async stream() { throw new Error('not used') },
+    }
+    const sessionQuery = { async readSurface(id: string) { expect(id).toBe('session-s'); return { events } } }
+    const agentDefaultModel = { currentSelection: () => ({ provider: 'deepseek', model: 'chat', reasoningEffort: 'low' }) }
+    const host = createHost(null, { sessionQuery, llm, agentDefaultModel })
+    const fiber = host.ctx.plugin({ name: 'host-test-summary', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    await service.setLater('session-s', true)
+    const result = await service.summarize('session-s')
+    expect(result).toEqual({ summary: '摘要内容' })
+    expect(captured).toHaveLength(1)
+    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'low', maxTokens: 200 })
+    const prompt = captured[0].messages[0].content[0].text
+    expect(prompt).toContain('消息1')
+    expect(prompt).toContain('消息6')
+    expect(prompt).not.toContain('消息7')
+    expect(prompt).not.toContain('工具结果')
+
+    const saved = await service.setSummary('session-s', result.summary)
+    expect(saved.items[0].summary).toBe('摘要内容')
+    expect(host.read()).toMatchObject({ items: [{ sessionId: 'session-s', summary: '摘要内容' }] })
+    await expect(service.summarize('not-marked')).rejects.toThrow('未标记为稍后')
+    await fiber.dispose()
+    await settle()
+  })
+
+  it('merges imported state without overwriting existing entries or the pin switch', async () => {
+    const host = createHost()
+    const fiber = host.ctx.plugin({ name: 'host-test-import', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    await service.setLater('local', true)
+    const merged = await service.importState({
+      version: 1,
+      items: [
+        { sessionId: 'local', markedAt: 1, tags: ['导入'] },
+        { sessionId: 'imported', markedAt: 5, tags: ['导入'] },
+      ],
+      pinDisabled: true,
+    })
+    expect(merged.items.map((item: any) => item.sessionId)).toEqual(['local', 'imported'])
+    expect(merged.items[0].tags).toBeUndefined()
+    expect(merged.pinDisabled).toBeUndefined()
+    await fiber.dispose()
+    await settle()
   })
 })

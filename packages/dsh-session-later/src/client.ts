@@ -17,6 +17,7 @@ import {
   PANEL_ID,
   PACKAGE_NAME,
   REMOTE_NAMESPACE,
+  normalizeSummaryText,
   normalizeTagList,
   normalizeState,
   type LaterState,
@@ -68,6 +69,9 @@ function remoteApi(host: any, outdatedMessage: string): LaterApi {
     setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags),
     renameTag: (from: string, to: string) => call('renameTag', from, to),
     deleteTag: (tag: string) => call('deleteTag', tag),
+    setSummary: (sessionId: string, summary: string) => call('setSummary', sessionId, summary),
+    summarize: (sessionId: string) => call('summarize', sessionId),
+    importState: (state: unknown) => call('importState', state),
   }
 }
 
@@ -92,6 +96,20 @@ const tagsSchema = () => localSchema((value) => {
     return false
   }
 })
+const summaryTextSchema = () => localSchema((value) => {
+  if (typeof value !== 'string') return false
+  if (value.length === 0) return true
+  try {
+    normalizeSummaryText(value)
+    return true
+  } catch {
+    return false
+  }
+})
+const summaryResultSchema = () => localSchema((value) => (
+  value !== null && typeof value === 'object' && typeof (value as { summary?: unknown }).summary === 'string'
+  && (value as { summary: string }).summary.length > 0
+))
 const stateSchema = () => localSchema((value) => {
   try {
     normalizeState(value)
@@ -189,6 +207,40 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('deleteTag', 'tag', stringSchema),
+      ],
+      result: stateCodec(),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/setSummary`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'setSummary',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('setSummary', 'sessionId', stringSchema),
+        parameter('setSummary', 'summary', summaryTextSchema),
+      ],
+      result: stateCodec(),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/summarize`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'summarize',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('summarize', 'sessionId', stringSchema),
+      ],
+      result: strictCodec(`${PACKAGE_NAME}#Summary`, summaryResultSchema),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/importState`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'importState',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('importState', 'state', stateSchema),
       ],
       result: stateCodec(),
     },

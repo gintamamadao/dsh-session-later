@@ -24,12 +24,21 @@ class FakeApi implements LaterApi {
     items: [{ sessionId: 'a', markedAt: 1000, tags: [to] }],
   })
   deleteTagImpl: (tag: string) => Promise<unknown> = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000 }] })
+  setSummaryImpl: (sessionId: string, summary: string) => Promise<unknown> = async (sessionId, summary) => ({
+    version: 1,
+    items: [{ sessionId, markedAt: 1000, ...(summary.length > 0 ? { summary } : {}) }],
+  })
+  summarizeImpl: (sessionId: string) => Promise<unknown> = async () => ({ summary: '一段会话摘要' })
+  importStateImpl: (state: unknown) => Promise<unknown> = async (value) => value
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
   setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
   setTags(sessionId: string, tags: readonly string[]) { this.calls.push(`setTags:${sessionId}:${tags.join(',')}`); return this.setTagsImpl(sessionId, tags) }
   renameTag(from: string, to: string) { this.calls.push(`renameTag:${from}:${to}`); return this.renameTagImpl(from, to) }
   deleteTag(tag: string) { this.calls.push(`deleteTag:${tag}`); return this.deleteTagImpl(tag) }
+  setSummary(sessionId: string, summary: string) { this.calls.push(`setSummary:${sessionId}:${summary}`); return this.setSummaryImpl(sessionId, summary) }
+  summarize(sessionId: string) { this.calls.push(`summarize:${sessionId}`); return this.summarizeImpl(sessionId) }
+  importState(state: unknown) { this.calls.push('importState'); return this.importStateImpl(state) }
 }
 
 describe('LaterClientStore', () => {
@@ -280,5 +289,106 @@ describe('LaterClientStore', () => {
     expect(errorMessage(new Error('message'))).toBe('message')
     expect(errorMessage({ error: 'remote failure' })).toBe('remote failure')
     expect(errorMessage(undefined)).toBe('Unknown error')
+  })
+
+  it('summarizes through the host and stores a normalized summary via setSummary', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000 }] })
+    api.summarizeImpl = async () => ({ summary: '  第一段\n第二段  ' })
+    const notify = vi.fn()
+    const mutated = vi.fn()
+    const store = new LaterClientStore(notify, mutated)
+    store.attach(api)
+    await store.refresh()
+    expect(await store.summarize('a')).toBe(true)
+    expect(store.getSnapshot().items[0].summary).toBe('第一段 第二段')
+    expect(api.calls).toEqual(['getState', 'summarize:a', 'setSummary:a:第一段 第二段'])
+    expect(store.getSnapshot().summarizing.size).toBe(0)
+    expect(mutated).toHaveBeenCalledTimes(1)
+
+    api.summarizeImpl = async () => { throw new Error('summary denied') }
+    expect(await store.summarize('a')).toBe(false)
+    expect(store.getSnapshot().lastError).toBe('summary denied')
+    expect(store.getSnapshot().summarizing.size).toBe(0)
+    expect(notify).toHaveBeenCalledWith('summary denied', false)
+  })
+
+  it('merges imported state, rejects malformed imports, and exports soft-deleted marks', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 1000, summary: '已有摘要' }],
+      removed: [{ sessionId: 'gone', markedAt: 900, removedAt: 950, tags: ['旧标签'] }],
+    })
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    expect(store.exportState()).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 1000, summary: '已有摘要' }],
+      removed: [{ sessionId: 'gone', markedAt: 900, removedAt: 950, tags: ['旧标签'] }],
+    })
+    const incoming = {
+      version: 1,
+      items: [
+        { sessionId: 'a', markedAt: 1, summary: '导入摘要' },
+        { sessionId: 'b', markedAt: 2000, tags: ['导入'] },
+      ],
+      removed: [{ sessionId: 'old', markedAt: 800, removedAt: 9000 }],
+      pinDisabled: true,
+    }
+    api.importStateImpl = async (canonical) => {
+      expect(canonical).toEqual({
+        version: 1,
+        items: [
+          { sessionId: 'a', markedAt: 1, summary: '导入摘要' },
+          { sessionId: 'b', markedAt: 2000, tags: ['导入'] },
+        ],
+        removed: [{ sessionId: 'old', markedAt: 800, removedAt: 9000 }],
+        pinDisabled: true,
+      })
+      return {
+        version: 1,
+        items: [
+          { sessionId: 'a', markedAt: 1000, summary: '已有摘要' },
+          { sessionId: 'b', markedAt: 2000, tags: ['导入'] },
+        ],
+        removed: [
+          { sessionId: 'gone', markedAt: 900, removedAt: 950, tags: ['旧标签'] },
+          { sessionId: 'old', markedAt: 800, removedAt: 9000 },
+        ],
+      }
+    }
+    expect(await store.importState(incoming)).toBe(true)
+    expect(store.getSnapshot().items.map((item) => item.sessionId)).toEqual(['a', 'b'])
+    expect(store.getSnapshot().items[0].summary).toBe('已有摘要')
+    expect(store.getSnapshot().removed.map((item) => item.sessionId)).toEqual(['gone', 'old'])
+    expect(store.getSnapshot().pinDisabled).toBe(false)
+    expect(api.calls).toContain('importState')
+
+    expect(await store.importState({ version: 2, items: [] })).toBe(false)
+    expect(store.getSnapshot().lastError).toMatch(/版本不兼容|已损坏/)
+  })
+
+  it('surfaces a recovery notice once and dismisses it until a different recovery arrives', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({
+      version: 1, items: [], api: 3,
+      recovery: { skipped: 2, backup: 'session_later_backup_x' },
+    })
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    expect(store.getSnapshot().recovery).toEqual({ skipped: 2, backup: 'session_later_backup_x' })
+    store.clearRecovery()
+    expect(store.getSnapshot().recovery).toBeNull()
+    await store.refresh()
+    expect(store.getSnapshot().recovery).toBeNull()
+    api.getStateImpl = async () => ({
+      version: 1, items: [], api: 3,
+      recovery: { skipped: 3, backup: 'session_later_backup_y' },
+    })
+    await store.refresh()
+    expect(store.getSnapshot().recovery).toEqual({ skipped: 3, backup: 'session_later_backup_y' })
   })
 })

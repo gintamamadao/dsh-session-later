@@ -4,8 +4,18 @@ import {
   SessionLaterStore,
   type JsonKvBackend,
   type KvUnit,
+  type KvUnitOpenDescriptor,
 } from '../src/store.js'
-import { MAX_LATER_SESSIONS, normalizeState, normalizeTagList, normalizeTagText, sameState } from '../src/shared.js'
+import {
+  MAX_LATER_SESSIONS,
+  REMOVED_RETENTION_MS,
+  normalizeState,
+  normalizeSummaryText,
+  normalizeTagList,
+  normalizeTagText,
+  recoverState,
+  sameState,
+} from '../src/shared.js'
 
 class MemoryKv {
   global: unknown = undefined
@@ -14,19 +24,23 @@ class MemoryKv {
   writeCount = 0
   openCount = 0
   private readonly backend: MemoryBackend
+  private readonly name: string
 
-  constructor(backend: MemoryBackend) {
+  constructor(backend: MemoryBackend, name: string) {
     this.backend = backend
+    this.name = name
   }
 
   async loadAll() {
-    return { tables: {}, global: this.backend.saved === undefined ? undefined : structuredClone(this.backend.saved) }
+    const saved = this.name === 'session_later' ? this.backend.saved : this.backend.backups.get(this.name)
+    return { tables: {}, global: saved === undefined ? undefined : structuredClone(saved) }
   }
 
   async setGlobal(value: unknown) {
     if (this.failWrites) throw new Error('disk full')
     this.writeCount += 1
-    this.backend.saved = structuredClone(value)
+    if (this.name === 'session_later') this.backend.saved = structuredClone(value)
+    else this.backend.backups.set(this.name, structuredClone(value))
   }
 
   async close() {
@@ -36,11 +50,17 @@ class MemoryKv {
 
 class MemoryBackend implements JsonKvBackend {
   saved: unknown = undefined
+  backups = new Map<string, unknown>()
   units: MemoryKv[] = []
   kv = {
-    open: async (descriptor: typeof DESCRIPTOR) => {
-      expect(descriptor).toBe(DESCRIPTOR)
-      const unit = new MemoryKv(this)
+    open: async (descriptor: KvUnitOpenDescriptor) => {
+      if (descriptor.name === DESCRIPTOR.name) {
+        expect(descriptor).toEqual(DESCRIPTOR)
+      } else {
+        expect(descriptor.name).toMatch(/^session_later_backup_/)
+        expect(descriptor).toMatchObject({ version: 1, tables: [], hasGlobal: true })
+      }
+      const unit = new MemoryKv(this, descriptor.name)
       this.units.push(unit)
       return unit as unknown as KvUnit
     },
@@ -119,6 +139,53 @@ describe('normalizeState', () => {
     expect(normalizeTagList(Array.from({ length: 6 }, (_, index) => `tag${index % 2}`))).toEqual(['tag0', 'tag1'])
   })
 
+  it('normalizes summaries and accepts soft-deleted entries with a timestamp', () => {
+    expect(normalizeSummaryText('  第一行\n第二行  ')).toBe('第一行 第二行')
+    expect(() => normalizeSummaryText('   ')).toThrow(/简介/)
+    expect(() => normalizeSummaryText('x'.repeat(301))).toThrow(/简介/)
+    const stored = {
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 1, tags: ['工作'], summary: '简介' }],
+      removed: [{ sessionId: 'b', markedAt: 2, tags: ['旧'], summary: '旧简介', removedAt: 3 }],
+    }
+    expect(normalizeState(stored)).toEqual(stored)
+    expect(() => normalizeState({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 2 }],
+      removed: [{ sessionId: 'b', markedAt: 2, removedAt: 3 }],
+    })).toThrow()
+    expect(() => normalizeState({
+      version: 1,
+      items: [],
+      removed: [{ sessionId: 'b', markedAt: 2 }],
+    })).toThrow()
+  })
+
+  it('recovers valid entries and fields from a damaged known-version state', () => {
+    const damaged = {
+      version: 1,
+      items: [
+        { sessionId: 'good', markedAt: 10, tags: ['ok'], summary: '摘要' },
+        { sessionId: 'bad', markedAt: -1 },
+        { sessionId: 'good', markedAt: 20 },
+      ],
+      removed: [
+        { sessionId: 'old', markedAt: 5, removedAt: 6 },
+        { sessionId: 'broken', markedAt: 5, removedAt: -1 },
+      ],
+      pinDisabled: 'yes',
+    }
+    const result = recoverState(damaged)
+    expect(result.state).toEqual({
+      version: 1,
+      items: [{ sessionId: 'good', markedAt: 10, tags: ['ok'], summary: '摘要' }],
+      removed: [{ sessionId: 'old', markedAt: 5, removedAt: 6 }],
+    })
+    expect(result.skipped).toBe(4)
+    expect(() => recoverState({ version: 2, items: [] })).toThrow(/版本不兼容|已损坏/)
+    expect(() => recoverState({ version: 1, items: 'nope' })).toThrow(/版本不兼容|已损坏/)
+  })
+
   it('compares states by value', () => {
     expect(sameState(
       { version: 1, items: [{ sessionId: 'a', markedAt: 1, tags: ['x'] }] },
@@ -155,8 +222,22 @@ describe('SessionLaterStore', () => {
     const writes = backend.units[0].writeCount
     await store.setLater('missing', false, 300)
     expect(backend.units[0].writeCount).toBe(writes)
-    expect(await store.setLater('b', false, 300)).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 100 }] })
-    expect(backend.saved).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 100 }] })
+    // Unmarking is a soft delete: the entry moves to `removed` with its tags.
+    expect(await store.setLater('b', false, 300)).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 100 }],
+      removed: [{ sessionId: 'b', markedAt: 200, removedAt: 300 }],
+    })
+    expect(backend.saved).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 100 }],
+      removed: [{ sessionId: 'b', markedAt: 200, removedAt: 300 }],
+    })
+    // Re-marking restores the soft-deleted entry with its original markedAt.
+    expect(await store.setLater('b', true, 400)).toEqual({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
+    })
     await store.close()
   })
 
@@ -231,11 +312,13 @@ describe('SessionLaterStore', () => {
       pinDisabled: true,
     })
     expect(store.snapshot().items.find((item) => item.sessionId === 'a')?.tags).toBeUndefined()
-    // Unmarking drops the tags; re-marking starts clean.
+    // Unmarking keeps a soft-deleted entry with its tags; re-marking restores them.
     await store.setTags('a', ['x'])
-    await store.setLater('a', false)
-    await store.setLater('a', true, 300)
-    expect(store.snapshot().items[0]).toEqual({ sessionId: 'a', markedAt: 300 })
+    const removedState = await store.setLater('a', false)
+    expect(removedState.items.some((item) => item.sessionId === 'a')).toBe(false)
+    expect(removedState.removed?.find((item) => item.sessionId === 'a')?.tags).toEqual(['x'])
+    const restoredState = await store.setLater('a', true, 300)
+    expect(restoredState.items.find((item) => item.sessionId === 'a')?.tags).toEqual(['x'])
     // Snapshot copies are defensive for tag arrays too.
     await store.setTags('a', ['y'])
     const snapshot = store.snapshot() as unknown as { items: Array<{ tags?: string[] }> }
@@ -317,12 +400,127 @@ describe('SessionLaterStore', () => {
     await reopened.close()
   })
 
-  it('refuses corrupted saved state without overwriting it', async () => {
+  it('recovers valid entries from partially damaged known-version state and backs up the original', async () => {
     const backend = new MemoryBackend()
-    backend.saved = { version: 1, items: [{ sessionId: 'a', markedAt: -5 }] }
+    const corrupt = {
+      version: 1,
+      items: [
+        { sessionId: 'good', markedAt: 10 },
+        { sessionId: 'bad', markedAt: -1 },
+      ],
+    }
+    backend.saved = structuredClone(corrupt)
+    const store = await SessionLaterStore.open(backend)
+    expect(store.snapshot()).toEqual({ version: 1, items: [{ sessionId: 'good', markedAt: 10 }] })
+    const recovery = store.getRecovery()
+    expect(recovery).toMatchObject({ skipped: 1 })
+    expect(recovery?.backup).toMatch(/^session_later_backup_/)
+    expect(backend.backups.get(recovery!.backup!)).toEqual(corrupt)
+    expect(backend.saved).toEqual({ version: 1, items: [{ sessionId: 'good', markedAt: 10 }] })
+    await store.close()
+  })
+
+  it('still refuses unknown versions and keeps them intact', async () => {
+    const backend = new MemoryBackend()
+    const unknown = { version: 2, items: [{ sessionId: 'a', markedAt: 1 }] }
+    backend.saved = unknown
     await expect(SessionLaterStore.open(backend)).rejects.toThrow(/版本不兼容|已损坏/)
-    expect(backend.saved).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: -5 }] })
+    expect(backend.saved).toEqual(unknown)
+    expect(backend.backups.size).toBe(0)
     expect(backend.units[0].closed).toBe(true)
+  })
+
+  it('keeps removed marks for the retention window, restores tags/summary, and purges expired entries', async () => {
+    const backend = new MemoryBackend()
+    const store = await SessionLaterStore.open(backend)
+    const now = 2_000_000_000_000
+    await store.setLater('a', true, now)
+    await store.setTags('a', ['工作'])
+    await store.setSummary('a', '一句简介')
+    const removed = await store.setLater('a', false, now + 1000)
+    expect(removed.items).toEqual([])
+    expect(removed.removed).toEqual([
+      { sessionId: 'a', markedAt: now, tags: ['工作'], summary: '一句简介', removedAt: now + 1000 },
+    ])
+    const restored = await store.setLater('a', true, now + 2000)
+    expect(restored.items).toEqual([
+      { sessionId: 'a', markedAt: now, tags: ['工作'], summary: '一句简介' },
+    ])
+    expect(restored.removed).toBeUndefined()
+    // Remove again; a later write beyond the retention window purges it.
+    await store.setLater('a', false, now + 3000)
+    await store.setLater('b', true, now + 3000 + REMOVED_RETENTION_MS + 1)
+    expect(store.snapshot().removed).toBeUndefined()
+    await store.close()
+  })
+
+  it('sets and clears summaries without dropping tags, and rejects unmarked sessions', async () => {
+    const { backend, store } = await openStore()
+    await store.setLater('a', true, 100)
+    await store.setTags('a', ['工作'])
+    expect((await store.setSummary('a', '  一句\n摘要 ')).items[0]).toEqual({
+      sessionId: 'a', markedAt: 100, tags: ['工作'], summary: '一句 摘要',
+    })
+    expect(backend.saved).toMatchObject({ items: [{ sessionId: 'a', summary: '一句 摘要', tags: ['工作'] }] })
+    const writes = backend.units[0].writeCount
+    await store.setSummary('a', '一句 摘要')
+    expect(backend.units[0].writeCount).toBe(writes)
+    expect((await store.setSummary('a', '  ')).items[0]).toEqual({
+      sessionId: 'a', markedAt: 100, tags: ['工作'],
+    })
+    await expect(store.setSummary('missing', 'x')).rejects.toThrow('未标记为稍后')
+    await expect(store.setSummary('a', 'x'.repeat(301))).rejects.toThrow(/简介/)
+    await store.close()
+  })
+
+  it('merges an exported state without overwriting local entries or the pin switch', async () => {
+    const { store } = await openStore()
+    await store.setLater('a', true, 100)
+    await store.setTags('a', ['本地'])
+    await store.setSummary('a', '本地摘要')
+    await store.setPinDisabled(true)
+    const merged = await store.importState({
+      version: 1,
+      items: [
+        { sessionId: 'a', markedAt: 1, tags: ['导入'], summary: '导入摘要' },
+        { sessionId: 'b', markedAt: 2000, tags: ['导入'] },
+      ],
+      removed: [{ sessionId: 'old', markedAt: 1500, removedAt: Date.now() }],
+      pinDisabled: false,
+    })
+    expect(merged.items.find((item) => item.sessionId === 'a')).toEqual({
+      sessionId: 'a', markedAt: 100, tags: ['本地'], summary: '本地摘要',
+    })
+    expect(merged.items.find((item) => item.sessionId === 'b')).toEqual({
+      sessionId: 'b', markedAt: 2000, tags: ['导入'],
+    })
+    expect(merged.removed?.map((item) => item.sessionId)).toEqual(['old'])
+    expect(merged.pinDisabled).toBe(true)
+    await expect(store.importState({ version: 9, items: [] })).rejects.toThrow(/版本不兼容|已损坏/)
+    await store.close()
+  })
+
+  it('rejects an import that would push the removed-entry list past the safety cap', async () => {
+    const backend = new MemoryBackend()
+    const now = Date.now()
+    backend.saved = {
+      version: 1,
+      items: [],
+      removed: Array.from({ length: 6000 }, (_, index) => ({
+        sessionId: `old-${index}`, markedAt: 1, removedAt: now,
+      })),
+    }
+    const store = await SessionLaterStore.open(backend)
+    const incoming = {
+      version: 1,
+      items: [],
+      removed: Array.from({ length: 5000 }, (_, index) => ({
+        sessionId: `new-${index}`, markedAt: 1, removedAt: now,
+      })),
+    }
+    await expect(store.importState(incoming)).rejects.toThrow('上限')
+    expect(store.snapshot().removed).toHaveLength(6000)
+    await store.close()
   })
 
   it('keeps the previous state when the storage write fails', async () => {

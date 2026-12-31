@@ -1,7 +1,8 @@
 import { Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionLaterStore } from './store.js'
-import { HOST_API_VERSION, REMOTE_NAMESPACE, type LaterState } from './shared.js'
+import { generateSummary } from './summarize.js'
+import { HOST_API_VERSION, REMOTE_NAMESPACE, type LaterRecovery, type LaterState } from './shared.js'
 
 /**
  * Host half of the Later plugin.
@@ -13,9 +14,11 @@ export class SessionLaterService extends TypertRemoteService {
   static inject = ['storage', 'storage.backend.json', 'typert']
 
   private readonly store: SessionLaterStore
+  private readonly hostCtx: any
 
   constructor(ctx: any) {
     super(ctx, REMOTE_NAMESPACE)
+    this.hostCtx = ctx
     this.store = new SessionLaterStore(ctx.storage.backend.get('json'))
     ctx.effect(() => () => this.store.close(), 'session-later.store.close')
   }
@@ -24,10 +27,15 @@ export class SessionLaterService extends TypertRemoteService {
     await this.store.open()
   }
 
-  getState(): LaterState & { api: number } {
+  getState(): LaterState & { api: number; recovery?: LaterRecovery } {
     // `api` is a runtime capability marker for the Client's version handshake;
     // it is never persisted (the store only writes LaterState).
-    return { ...this.store.snapshot(), api: HOST_API_VERSION }
+    const recovery = this.store.getRecovery()
+    return {
+      ...this.store.snapshot(),
+      api: HOST_API_VERSION,
+      ...(recovery !== null ? { recovery } : {}),
+    }
   }
 
   setLater(sessionId: string, later: boolean): Promise<LaterState> {
@@ -49,6 +57,25 @@ export class SessionLaterService extends TypertRemoteService {
   deleteTag(tag: string): Promise<LaterState> {
     return this.store.deleteTag(tag)
   }
+
+  setSummary(sessionId: string, summary: string): Promise<LaterState> {
+    return this.store.setSummary(sessionId, summary)
+  }
+
+  /** Generate a short summary from the first six owner/assistant messages. */
+  async summarize(sessionId: string): Promise<{ summary: string }> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) throw new Error('会话 ID 无效')
+    if (!this.store.snapshot().items.some((item) => item.sessionId === sessionId)) {
+      throw new Error('该会话未标记为稍后，无法生成简介')
+    }
+    const summary = await generateSummary(this.hostCtx, sessionId)
+    return { summary }
+  }
+
+  /** Merge an exported state into this Host's state (existing ids win). */
+  importState(state: unknown): Promise<LaterState> {
+    return this.store.importState(state)
+  }
 }
 
 // Stage-3 decorators register instance initializers. Apply them to a lightweight
@@ -62,6 +89,9 @@ for (const [name, method] of [
   ['setTags', SessionLaterService.prototype.setTags],
   ['renameTag', SessionLaterService.prototype.renameTag],
   ['deleteTag', SessionLaterService.prototype.deleteTag],
+  ['setSummary', SessionLaterService.prototype.setSummary],
+  ['summarize', SessionLaterService.prototype.summarize],
+  ['importState', SessionLaterService.prototype.importState],
 ] as const) {
   ;(Remote as any)(name)(method, {
     kind: 'method',

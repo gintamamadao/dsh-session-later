@@ -2,10 +2,12 @@ import React from 'react'
 import {
   MAX_TAG_LENGTH,
   MAX_TAGS_PER_SESSION,
+  REMOVED_RETENTION_DAYS,
   normalizeTagText,
 } from './shared.js'
 import {
   LaterClientStore,
+  errorMessage,
   type LaterClientSnapshot,
 } from './later-client-store.js'
 import {
@@ -150,12 +152,19 @@ export function LaterPanel(props: any): React.ReactNode {
   const [renameDraft, setRenameDraft] = React.useState<{ key: string; value: string; label: string } | null>(null)
   const [managerError, setManagerError] = React.useState<string | null>(null)
   const [deleteConfirmKey, setDeleteConfirmKey] = React.useState<string | null>(null)
+  const [showRemoved, setShowRemoved] = React.useState(false)
   const composingRef = React.useRef(false)
   const tagButtonsRef = React.useRef<Record<string, HTMLButtonElement | null>>({})
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const t = (key: string): string => tr(key) || key
   const allRows = React.useMemo<LaterRow[]>(
     () => buildRows(snapshot.items, sessions, workspaces, statuses),
     [snapshot.items, sessions, workspaces, statuses],
+  )
+  const removedRows = React.useMemo<LaterRow[]>(
+    () => buildRows(snapshot.removed, sessions, workspaces, statuses)
+      .sort((left, right) => (right.removedAt ?? right.markedAt) - (left.removedAt ?? left.markedAt)),
+    [snapshot.removed, sessions, workspaces, statuses],
   )
   const tagStats = React.useMemo(() => collectTags(allRows), [allRows])
   const untaggedCount = React.useMemo(() => allRows.filter((row) => row.tags.length === 0).length, [allRows])
@@ -371,6 +380,61 @@ export function LaterPanel(props: any): React.ReactNode {
       }
     })
   }
+  const exportJson = (): void => {
+    try {
+      const data = store.exportState()
+      const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], { type: 'application/json' })
+      const url = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(blob) : ''
+      const anchor = document.createElement('a')
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+      anchor.href = url || `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(data))}`
+      anchor.download = `session-later-${stamp}.json`
+      anchor.style.display = 'none'
+      anchor.click()
+      if (url.length > 0) {
+        try { URL.revokeObjectURL(url) } catch { /* ignore */ }
+      }
+    } catch (error) {
+      notify(errorMessage(error), false)
+    }
+  }
+  const importFile = (event: React.ChangeEvent<HTMLInputElement>): void => {
+    const input = event.target
+    const file = input.files && input.files[0] ? input.files[0] : null
+    if (file === null) return
+    input.value = ''
+    const readText = typeof file.text === 'function'
+      ? file.text()
+      : new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+        reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'))
+        reader.readAsText(file)
+      })
+    void readText.then((text) => {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        notify(t('importInvalid'), false)
+        return
+      }
+      const currentBefore = store.getSnapshot()
+      const before = new Set([
+        ...currentBefore.items.map((item: { sessionId: string }) => item.sessionId),
+        ...currentBefore.removed.map((item: { sessionId: string }) => item.sessionId),
+      ])
+      void store.importState(parsed).then((ok: boolean) => {
+        if (!ok) return
+        const current = store.getSnapshot()
+        const after = [...current.items, ...current.removed]
+        const added = after.filter((item) => !before.has(item.sessionId)).length
+        notify(fill(t('importDoneToast'), { added }), true)
+      })
+    }, (error) => {
+      notify(errorMessage(error), false)
+    })
+  }
   const saveTagRename = (): void => {
     if (renameDraft === null) return
     let next: string
@@ -448,6 +512,7 @@ export function LaterPanel(props: any): React.ReactNode {
     body = h('ul', { className: 'dsl-list' }, rows.map((row) => {
       const title = row.title || t('untitled')
       const pending = snapshot.pending.has(row.sessionId)
+      const summarizing = snapshot.summarizing.has(row.sessionId)
       const openable = !row.missing && !row.archived
       const hint = row.missing ? t('missingHint') : row.archived ? t('archivedHint') : undefined
       const openRow = (): void => {
@@ -509,8 +574,29 @@ export function LaterPanel(props: any): React.ReactNode {
             ? h('span', { className: 'dsl-row-tags' },
               row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
                 h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
+            : null,
+          row.summary.length > 0
+            ? h('span', { className: 'dsl-row-summary-row' },
+              h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary))
             : null)),
         h('span', { className: 'dsl-row-side' },
+          h('button', {
+            type: 'button',
+            className: 'dsl-text-button dsl-summary-btn',
+            title: t('summaryHint'),
+            'aria-label': fill(t('removeLabel'), {
+              action: t(row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary'), title,
+            }),
+            disabled: summarizing || pending || snapshot.phase !== 'ready',
+            onClick: (event: React.MouseEvent) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (summarizing || pending) return
+              void store.summarize(row.sessionId).then((ok: boolean) => {
+                if (ok) notify(t('summaryDoneToast'), true)
+              })
+            },
+          }, summarizing ? t('summarizing') : t(row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary')),
           h('button', {
             type: 'button', className: 'dsl-icon-button dsl-tag-btn',
             ref: (element: HTMLButtonElement | null) => { tagButtonsRef.current[row.sessionId] = element },
@@ -645,6 +731,91 @@ export function LaterPanel(props: any): React.ReactNode {
       },
     }, h('span', { className: 'dsl-switch-thumb', 'aria-hidden': 'true' })))
 
+  const recoveryNotice = snapshot.recovery !== null
+    ? h('div', { className: 'dsl-banner', role: 'status' },
+      h('span', { className: 'dsl-banner-text' },
+        snapshot.recovery.backup !== undefined
+          ? fill(t('recoveredNotice'), { count: snapshot.recovery.skipped, backup: snapshot.recovery.backup })
+          : fill(t('recoveredNoticeNoBackup'), { count: snapshot.recovery.skipped })),
+      h('button', {
+        type: 'button', className: 'dsl-action',
+        onClick: () => store.clearRecovery(),
+      }, t('dismiss')))
+    : null
+
+  const removedToggleRow = snapshot.removed.length > 0
+    ? h('div', { className: 'dsl-removed-toggle-row' },
+      h('button', {
+        type: 'button', className: 'dsl-text-button',
+        'aria-expanded': showRemoved ? 'true' : 'false',
+        onClick: () => setShowRemoved((value) => !value),
+      }, showRemoved ? t('removedHide') : fill(t('removedToggle'), { count: snapshot.removed.length })))
+    : null
+
+  const removedSection = showRemoved && removedRows.length > 0
+    ? h('section', { className: 'dsl-removed', 'aria-label': t('removedHide') },
+      h('p', { className: 'dsl-removed-hint' }, fill(t('removedHint'), { days: REMOVED_RETENTION_DAYS })),
+      h('ul', { className: 'dsl-list dsl-removed-list' }, removedRows.map((row) => {
+        const title = row.title || t('untitled')
+        const busy = snapshot.pending.has(row.sessionId)
+        const removedAt = row.removedAt ?? row.markedAt
+        return h('li', { key: row.sessionId, className: 'dsl-row dsl-removed-row' },
+          h('div', { className: 'dsl-row-line' },
+            h('span', { className: 'dsl-row-glyph', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 18 })),
+            h('span', { className: 'dsl-row-body' },
+              h('span', { className: 'dsl-row-title' }, title),
+              h('span', { className: 'dsl-row-meta' },
+                h('span', { className: 'dsl-workspace' }, row.workspace || t('workspaceUnknown')),
+                h('span', { 'aria-hidden': 'true' }, '·'),
+                h('span', { style: { whiteSpace: 'nowrap' } }, fill('{prefix} {time}', {
+                  prefix: t('removedAtPrefix'), time: formatRelative(removedAt, now, lang),
+                }))),
+              row.tags.length > 0
+                ? h('span', { className: 'dsl-row-tags' },
+                  row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
+                    h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
+                : null,
+              row.summary.length > 0
+                ? h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary)
+                : null),
+            h('span', { className: 'dsl-row-side' },
+              h('button', {
+                type: 'button', className: 'dsl-text-button dsl-restore-btn',
+                title: t('restore'),
+                'aria-label': fill(t('restoreLabel'), { title }),
+                disabled: busy || snapshot.phase !== 'ready',
+                onClick: (event: React.MouseEvent) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void store.setLater(row.sessionId, true).then((ok: boolean) => {
+                    if (ok) notify(t('removedToast'), true)
+                  })
+                },
+              }, t('restore')))))
+      })))
+    : null
+
+  const dataActions = h('div', { className: 'dsl-data-actions', role: 'group', 'aria-label': t('dataActionsLabel') },
+    h('button', {
+      type: 'button', className: 'dsl-text-button',
+      disabled: snapshot.phase !== 'ready',
+      onClick: exportJson,
+    }, t('exportJson')),
+    h('button', {
+      type: 'button', className: 'dsl-text-button',
+      disabled: snapshot.importPending || snapshot.phase !== 'ready',
+      title: t('importHint'),
+      onClick: () => {
+        const input = fileInputRef.current
+        if (input !== null) input.click()
+      },
+    }, t('importJson')),
+    h('input', {
+      ref: fileInputRef, type: 'file', accept: 'application/json,.json',
+      'aria-label': t('importJson'), style: { display: 'none' }, onChange: importFile,
+    }),
+    h('span', { className: 'dsl-data-hint' }, t('importHint')))
+
   return h('div', { className: 'dsl-panel' },
     h('div', { className: 'dsl-page' },
       h('style', { dangerouslySetInnerHTML: { __html: PANEL_CSS } }),
@@ -657,6 +828,7 @@ export function LaterPanel(props: any): React.ReactNode {
             total > 99 ? '99+' : String(total))
           : null),
       pinSwitch,
+      removedToggleRow,
       total > 0
         ? h('div', { className: 'dsl-toolbar' },
           h('div', { className: 'dsl-search-wrap' },
@@ -798,6 +970,9 @@ export function LaterPanel(props: any): React.ReactNode {
           bulkError !== null ? h('p', { className: 'dsl-tag-error', role: 'alert' }, bulkError) : null)
         : null,
       errorNotice,
+      recoveryNotice,
       body,
+      removedSection,
+      dataActions,
       h('p', { className: 'dsl-footer' }, t('footerNote'))))
 }

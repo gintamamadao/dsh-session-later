@@ -56,6 +56,9 @@ describe('package and build artifacts', () => {
       'dsh-session-later#sessionLater/setTags',
       'dsh-session-later#sessionLater/renameTag',
       'dsh-session-later#sessionLater/deleteTag',
+      'dsh-session-later#sessionLater/setSummary',
+      'dsh-session-later#sessionLater/summarize',
+      'dsh-session-later#sessionLater/importState',
     ])
     expect(descriptors[0].parameters).toEqual([])
     expect(descriptors[1].method).toBe('setLater')
@@ -68,6 +71,12 @@ describe('package and build artifacts', () => {
     expect(descriptors[4].parameters).toHaveLength(2)
     expect(descriptors[5].method).toBe('deleteTag')
     expect(descriptors[5].parameters).toHaveLength(1)
+    expect(descriptors[6].method).toBe('setSummary')
+    expect(descriptors[6].parameters).toHaveLength(2)
+    expect(descriptors[7].method).toBe('summarize')
+    expect(descriptors[7].parameters).toHaveLength(1)
+    expect(descriptors[8].method).toBe('importState')
+    expect(descriptors[8].parameters).toHaveLength(1)
   })
 
   it('exports a Host apply function for the bundle patch row', async () => {
@@ -80,6 +89,9 @@ describe('package and build artifacts', () => {
     expect(typeof host.SessionLaterService.prototype.setTags).toBe('function')
     expect(typeof host.SessionLaterService.prototype.renameTag).toBe('function')
     expect(typeof host.SessionLaterService.prototype.deleteTag).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.setSummary).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.summarize).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.importState).toBe('function')
   })
 
   it('provides localized display metadata for both locales', async () => {

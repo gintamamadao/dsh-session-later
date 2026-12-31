@@ -17,16 +17,21 @@ export const STORAGE_UNIT = 'session_later'
  * namespace methods are installed from its own descriptors, so object shape
  * checks cannot detect an old Host; this handshake can.
  */
-export const HOST_API_VERSION = 2
+export const HOST_API_VERSION = 3
 
 /** Upper bound grows with the product; it exists only to reject corrupt data. */
 export const MAX_LATER_SESSIONS = 10_000
 
 export const MAX_TAGS_PER_SESSION = 5
 export const MAX_TAG_LENGTH = 24
+export const MAX_SUMMARY_LENGTH = 300
+/** Soft-deleted marks (and their tags/summary) are kept this long for restore. */
+export const REMOVED_RETENTION_DAYS = 30
+export const REMOVED_RETENTION_MS = REMOVED_RETENTION_DAYS * 24 * 60 * 60 * 1000
 
 export const TAG_INVALID_MESSAGE = `标签需为 1–${MAX_TAG_LENGTH} 个字符，且不能包含控制字符`
 export const TAG_LIMIT_MESSAGE = `每个会话最多 ${MAX_TAGS_PER_SESSION} 个标签`
+export const SUMMARY_INVALID_MESSAGE = `简介需为 1–${MAX_SUMMARY_LENGTH} 个字符`
 const TAG_CONTROL_CHARS = /[\u0000-\u001F\u007F]/
 
 export const CORRUPT_MESSAGE = '会话「稍后」数据版本不兼容或已损坏，未作修改'
@@ -37,14 +42,31 @@ export interface LaterItem {
   readonly markedAt: number
   /** User labels, absent when empty. Unique (case-insensitive) per item. */
   readonly tags?: readonly string[]
+  /** Optional short summary, absent when empty. */
+  readonly summary?: string
+}
+
+export interface RemovedLaterItem extends LaterItem {
+  /** Unix epoch milliseconds when the user removed the mark. */
+  readonly removedAt: number
 }
 
 export interface LaterState {
   readonly version: 1
   /** Newest mark first. */
   readonly items: readonly LaterItem[]
+  /** Soft-deleted marks kept for restore; absent when empty. */
+  readonly removed?: readonly RemovedLaterItem[]
   /** When true, the plugin hides native pinning and keeps the pin set empty. Omitted while false. */
   readonly pinDisabled?: boolean
+}
+
+/** Runtime-only report about a partial recovery performed when the Host opened its store. */
+export interface LaterRecovery {
+  /** Number of damaged entries/fields that were skipped. */
+  readonly skipped: number
+  /** Name of the KV unit that holds the untouched original data, when a backup was written. */
+  readonly backup?: string
 }
 
 export function emptyState(): LaterState {
@@ -96,6 +118,28 @@ export function normalizeTagList(raw: unknown): string[] {
   return tags
 }
 
+/**
+ * Canonical form of a stored/edited summary: NFC, whitespace collapsed to one
+ * space, 1..MAX_SUMMARY_LENGTH code points, no control characters.
+ */
+export function normalizeSummaryText(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error(SUMMARY_INVALID_MESSAGE)
+  const text = raw.normalize('NFC').replace(/\s+/g, ' ').trim()
+  if (TAG_CONTROL_CHARS.test(text)) throw new Error(SUMMARY_INVALID_MESSAGE)
+  const length = Array.from(text).length
+  if (length === 0 || length > MAX_SUMMARY_LENGTH) throw new Error(SUMMARY_INVALID_MESSAGE)
+  return text
+}
+
+/**
+ * Make a model's draft safe to store: strip control characters, collapse
+ * whitespace and truncate to the documented limit. May return an empty string.
+ */
+export function sanitizeSummaryDraft(raw: string): string {
+  const cleaned = raw.normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()
+  return Array.from(cleaned).slice(0, MAX_SUMMARY_LENGTH).join('').trim()
+}
+
 /** Stored tags are trusted only after checking shape, limits and uniqueness. */
 function normalizeStoredTags(raw: unknown): readonly string[] | undefined {
   if (raw === undefined) return undefined
@@ -121,12 +165,32 @@ function normalizeStoredTags(raw: unknown): readonly string[] | undefined {
 export function sameState(a: LaterState, b: LaterState): boolean {
   if (a === b) return true
   if ((a.pinDisabled === true) !== (b.pinDisabled === true)) return false
-  if (a.items.length !== b.items.length) return false
-  for (let index = 0; index < a.items.length; index += 1) {
-    const left = a.items[index]
-    const right = b.items[index]
-    if (left.sessionId !== right.sessionId || left.markedAt !== right.markedAt) return false
-    if (!sameTags(left.tags, right.tags)) return false
+  if (!sameItemList(a.items, b.items)) return false
+  if (!sameRemovedList(a.removed, b.removed)) return false
+  return true
+}
+
+function sameItem(left: LaterItem, right: LaterItem): boolean {
+  return left.sessionId === right.sessionId
+    && left.markedAt === right.markedAt
+    && left.summary === right.summary
+    && sameTags(left.tags, right.tags)
+}
+
+function sameItemList(left: readonly LaterItem[], right: readonly LaterItem[]): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (!sameItem(left[index], right[index])) return false
+  }
+  return true
+}
+
+function sameRemovedList(left: readonly RemovedLaterItem[] | undefined, right: readonly RemovedLaterItem[] | undefined): boolean {
+  const a = left ?? []
+  const b = right ?? []
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index].removedAt !== b[index].removedAt || !sameItem(a[index], b[index])) return false
   }
   return true
 }
@@ -142,7 +206,29 @@ function normalizeItem(raw: unknown): LaterItem {
   if (typeof markedAt !== 'number' || !Number.isFinite(markedAt) || markedAt < 0) throw new Error(CORRUPT_MESSAGE)
   if (!Number.isInteger(markedAt)) throw new Error(CORRUPT_MESSAGE)
   const tags = normalizeStoredTags(raw.tags)
-  return { sessionId, markedAt, ...(tags !== undefined ? { tags } : {}) }
+  let summary: string | undefined
+  if (raw.summary !== undefined) {
+    try {
+      summary = normalizeSummaryText(raw.summary)
+    } catch {
+      throw new Error(CORRUPT_MESSAGE)
+    }
+  }
+  return {
+    sessionId,
+    markedAt,
+    ...(tags !== undefined ? { tags } : {}),
+    ...(summary !== undefined ? { summary } : {}),
+  }
+}
+
+function normalizeRemovedItem(raw: unknown): RemovedLaterItem {
+  const item = normalizeItem(raw)
+  const removedAt = (raw as Record<string, unknown>).removedAt
+  if (typeof removedAt !== 'number' || !Number.isFinite(removedAt) || removedAt < 0 || !Number.isInteger(removedAt)) {
+    throw new Error(CORRUPT_MESSAGE)
+  }
+  return { ...item, removedAt }
 }
 
 /** Validate untrusted saved or incoming state; never silently drops user data. */
@@ -162,5 +248,93 @@ export function normalizeState(saved: unknown): LaterState {
     seen.add(item.sessionId)
     items.push(item)
   }
-  return { version: 1, items, ...(pinDisabled === true ? { pinDisabled: true } : {}) }
+  const removed: RemovedLaterItem[] = []
+  if (saved.removed !== undefined) {
+    if (!Array.isArray(saved.removed) || saved.removed.length > MAX_LATER_SESSIONS) throw new Error(CORRUPT_MESSAGE)
+    for (const raw of saved.removed) {
+      const item = normalizeRemovedItem(raw)
+      if (seen.has(item.sessionId)) throw new Error(CORRUPT_MESSAGE)
+      seen.add(item.sessionId)
+      removed.push(item)
+    }
+  }
+  return {
+    version: 1,
+    items,
+    ...(removed.length > 0 ? { removed } : {}),
+    ...(pinDisabled === true ? { pinDisabled: true } : {}),
+  }
+}
+
+export interface RecoveredState {
+  readonly state: LaterState
+  /** Damaged entries/fields skipped during recovery. */
+  readonly skipped: number
+}
+
+/**
+ * Lenient loader for stored data of a KNOWN version (1). Unknown versions and
+ * an unreadable top-level shape still throw; individual damaged entries or
+ * optional top-level fields are skipped and counted so good marks survive.
+ * The caller must back up the untouched original before persisting the result.
+ */
+export function recoverState(saved: unknown): RecoveredState {
+  if (saved === undefined || saved === null) return { state: emptyState(), skipped: 0 }
+  if (!isRecord(saved)) throw new Error(CORRUPT_MESSAGE)
+  if (saved.version !== 1) throw new Error(CORRUPT_MESSAGE)
+  if (!Array.isArray(saved.items)) throw new Error(CORRUPT_MESSAGE)
+  if (saved.items.length > MAX_LATER_SESSIONS) throw new Error(CORRUPT_MESSAGE)
+  let skipped = 0
+  const pinDisabled = saved.pinDisabled
+  if (pinDisabled !== undefined && typeof pinDisabled !== 'boolean') skipped += 1
+  const seen = new Set<string>()
+  const items: LaterItem[] = []
+  for (const raw of saved.items) {
+    try {
+      const item = normalizeItem(raw)
+      if (seen.has(item.sessionId)) { skipped += 1; continue }
+      seen.add(item.sessionId)
+      items.push(item)
+    } catch {
+      skipped += 1
+    }
+  }
+  const removed: RemovedLaterItem[] = []
+  if (saved.removed !== undefined) {
+    if (!Array.isArray(saved.removed) || saved.removed.length > MAX_LATER_SESSIONS) {
+      skipped += 1
+    } else {
+      for (const raw of saved.removed) {
+        try {
+          const item = normalizeRemovedItem(raw)
+          if (seen.has(item.sessionId)) { skipped += 1; continue }
+          seen.add(item.sessionId)
+          removed.push(item)
+        } catch {
+          skipped += 1
+        }
+      }
+    }
+  }
+  return {
+    state: {
+      version: 1,
+      items,
+      ...(removed.length > 0 ? { removed } : {}),
+      ...(pinDisabled === true ? { pinDisabled: true } : {}),
+    },
+    skipped,
+  }
+}
+
+/** Drop soft-deleted entries whose retention window has elapsed. */
+export function pruneRemoved(state: LaterState, now: number): LaterState {
+  if (state.removed === undefined || state.removed.length === 0) return state
+  const kept = state.removed.filter((item) => item.removedAt > now - REMOVED_RETENTION_MS)
+  if (kept.length === state.removed.length) return state
+  const { removed: _removed, ...rest } = state
+  return {
+    ...rest,
+    ...(kept.length > 0 ? { removed: kept } : {}),
+  }
 }

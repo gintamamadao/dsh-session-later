@@ -11,6 +11,8 @@ export interface LaterRow {
   readonly workspace: string
   readonly markedAt: number
   readonly tags: readonly string[]
+  readonly summary: string
+  readonly removedAt: number | null
   readonly updatedAt: number | null
   readonly archived: boolean
   readonly missing: boolean
@@ -128,6 +130,8 @@ export function buildRows(
         workspace,
         markedAt: item.markedAt,
         tags: Array.isArray(item.tags) ? [...item.tags] : [],
+        summary: cleanText(item.summary),
+        removedAt: finiteNumber((item as { removedAt?: unknown }).removedAt),
         updatedAt: finiteNumber(summary?.updatedAt) ?? finiteNumber(summary?.createdAt),
       archived: archivedIds.has(item.sessionId),
       missing: sessionsLoaded && summary === undefined,
@@ -196,7 +200,7 @@ export function filterRows(
       if (!selected.every((tag) => keys.has(tag))) return false
     }
     if (needle.length === 0) return true
-    return `${row.title}\n${row.workspace}\n${row.tags.join('\n')}`.toLowerCase().includes(needle)
+    return `${row.title}\n${row.workspace}\n${row.tags.join('\n')}\n${row.summary}`.toLowerCase().includes(needle)
   })
 }
 

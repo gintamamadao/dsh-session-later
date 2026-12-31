@@ -1,10 +1,21 @@
-import { normalizeState, sameState, type LaterItem, type LaterState } from './shared.js'
+import {
+  normalizeState,
+  normalizeSummaryText,
+  sameState,
+  sanitizeSummaryDraft,
+  type LaterItem,
+  type LaterRecovery,
+  type LaterState,
+  type RemovedLaterItem,
+} from './shared.js'
 
 export type LaterPhase = 'loading' | 'ready' | 'error'
 
 export interface LaterClientSnapshot {
   readonly phase: LaterPhase
   readonly items: readonly LaterItem[]
+  /** Soft-deleted marks that can still be restored. */
+  readonly removed: readonly RemovedLaterItem[]
   /** Host-persisted switch: when true the plugin disables native pinning. */
   readonly pinDisabled: boolean
   /** A setPinDisabled call is in flight. */
@@ -16,6 +27,12 @@ export interface LaterClientSnapshot {
   /** Last mutation failure; the panel shows a dismissible notice. */
   readonly lastError: string | null
   readonly pending: ReadonlySet<string>
+  /** Sessions with a summary generation call in flight. */
+  readonly summarizing: ReadonlySet<string>
+  /** One-time notice that the Host recovered partially damaged stored data. */
+  readonly recovery: LaterRecovery | null
+  /** An importState call is in flight. */
+  readonly importPending: boolean
 }
 
 export interface LaterApi {
@@ -25,6 +42,9 @@ export interface LaterApi {
   setTags(sessionId: string, tags: readonly string[]): Promise<unknown>
   renameTag(from: string, to: string): Promise<unknown>
   deleteTag(tag: string): Promise<unknown>
+  setSummary(sessionId: string, summary: string): Promise<unknown>
+  summarize(sessionId: string): Promise<unknown>
+  importState(state: unknown): Promise<unknown>
 }
 
 export type LaterNotifier = (message: string, ok: boolean) => void
@@ -39,6 +59,19 @@ export function errorMessage(error: unknown): string {
   return String(error ?? 'Unknown error')
 }
 
+function readRecovery(raw: unknown): LaterRecovery | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const candidate = (raw as { recovery?: unknown }).recovery
+  if (candidate === null || typeof candidate !== 'object') return null
+  const { skipped, backup } = candidate as { skipped?: unknown; backup?: unknown }
+  if (typeof skipped !== 'number' || !Number.isInteger(skipped) || skipped < 0) return null
+  return typeof backup === 'string' && backup.length > 0 ? { skipped, backup } : { skipped }
+}
+
+function recoveryKey(recovery: LaterRecovery | null): string {
+  return recovery === null ? '' : `${recovery.skipped}:${recovery.backup ?? ''}`
+}
+
 /**
  * Client-side mirror of the host-owned Later state. All Remote calls run
  * through one serial queue, so a refresh started before a toggle can never
@@ -48,15 +81,21 @@ export class LaterClientStore {
   private snapshot: LaterClientSnapshot = Object.freeze({
     phase: 'loading' as LaterPhase,
     items: Object.freeze([]) as readonly LaterItem[],
+    removed: Object.freeze([]) as readonly RemovedLaterItem[],
     pinDisabled: false,
     pinPending: false,
     tagPending: false,
     error: null,
     lastError: null,
     pending: new Set<string>() as ReadonlySet<string>,
+    summarizing: new Set<string>() as ReadonlySet<string>,
+    recovery: null,
+    importPending: false,
   })
   private readonly listeners = new Set<() => void>()
   private readonly pendingCounts = new Map<string, number>()
+  private readonly summarizingCounts = new Map<string, number>()
+  private dismissedRecoveryKey = ''
   private api: LaterApi | null = null
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -102,17 +141,32 @@ export class LaterClientStore {
     this.publish({ pending })
   }
 
+  private changeSummarizing(sessionId: string, delta: 1 | -1): void {
+    const next = (this.summarizingCounts.get(sessionId) ?? 0) + delta
+    if (next <= 0) this.summarizingCounts.delete(sessionId)
+    else this.summarizingCounts.set(sessionId, next)
+    this.publish({ summarizing: new Set(this.summarizingCounts.keys()) })
+  }
+
+  private reportFailure(error: unknown): void {
+    const message = errorMessage(error)
+    this.publish({ lastError: message })
+    this.notify(message, false)
+  }
+
   private accept(state: LaterState, clearLastError: boolean): void {
     const previous = this.snapshot
     const changed = !sameState({
       version: 1,
       items: previous.items,
+      ...(previous.removed.length > 0 ? { removed: previous.removed } : {}),
       ...(previous.pinDisabled ? { pinDisabled: true } : {}),
     }, state)
     if (!changed && previous.phase === 'ready' && previous.error === null && (!clearLastError || previous.lastError === null)) return
     this.publish({
       phase: 'ready',
       items: state.items,
+      removed: state.removed ?? [],
       pinDisabled: state.pinDisabled === true,
       error: null,
       lastError: clearLastError ? null : previous.lastError,
@@ -133,13 +187,38 @@ export class LaterClientStore {
       try {
         // A successful read proves the Host is reachable again, so any older
         // read/write error banner is stale and must not linger.
-        this.accept(normalizeState(await api.getState()), true)
+        const raw = await api.getState()
+        const state = normalizeState(raw)
+        this.accept(state, true)
+        const recovery = readRecovery(raw)
+        const nextRecovery = recovery !== null && recoveryKey(recovery) !== this.dismissedRecoveryKey ? recovery : null
+        if (recoveryKey(nextRecovery) !== recoveryKey(this.snapshot.recovery)) {
+          this.publish({ recovery: nextRecovery })
+        }
       } catch (error) {
         const message = errorMessage(error)
         if (this.snapshot.phase === 'ready') this.publish({ lastError: message })
         else this.publish({ phase: 'error', error: message })
       }
     })
+  }
+
+  /** Dismiss the partial-recovery notice until the Host reports a different recovery. */
+  clearRecovery(): void {
+    if (this.snapshot.recovery === null) return
+    this.dismissedRecoveryKey = recoveryKey(this.snapshot.recovery)
+    this.publish({ recovery: null })
+  }
+
+  /** Full persisted state as exported/imported JSON (active + soft-deleted). */
+  exportState(): LaterState {
+    const current = this.snapshot
+    return {
+      version: 1,
+      items: current.items,
+      ...(current.removed.length > 0 ? { removed: current.removed } : {}),
+      ...(current.pinDisabled ? { pinDisabled: true } : {}),
+    }
   }
 
   /** Mark or unmark one Session. Resolves to whether the host accepted it. */
@@ -250,6 +329,84 @@ export class LaterClientStore {
         return false
       } finally {
         this.publish({ pinPending: false })
+      }
+    })
+  }
+
+  /** Generate a summary from the Host's configured model and store it on the mark. */
+  summarize(sessionId: string): Promise<boolean> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return Promise.resolve(false)
+    if (this.api === null || this.snapshot.phase !== 'ready') return Promise.resolve(false)
+    if (this.summarizingCounts.has(sessionId) || this.pendingCounts.has(sessionId)) return Promise.resolve(false)
+    const api = this.api
+    this.changeSummarizing(sessionId, 1)
+    return (async () => {
+      try {
+        let raw: unknown
+        try {
+          raw = await api.summarize(sessionId)
+        } catch (error) {
+          this.reportFailure(error)
+          return false
+        }
+        const summaryText = raw !== null && typeof raw === 'object'
+          ? (raw as { summary?: unknown }).summary
+          : raw
+        if (typeof summaryText !== 'string') {
+          this.reportFailure(new Error('模型没有返回可用的简介'))
+          return false
+        }
+        let summary: string
+        try {
+          summary = normalizeSummaryText(summaryText)
+        } catch {
+          summary = sanitizeSummaryDraft(summaryText)
+        }
+        if (summary.length === 0) {
+          this.reportFailure(new Error('模型没有返回可用的简介'))
+          return false
+        }
+        let saved = false
+        await this.enqueue(async () => {
+          try {
+            const state = normalizeState(await api.setSummary(sessionId, summary))
+            this.accept(state, true)
+            this.onMutated()
+            saved = true
+          } catch (error) {
+            this.reportFailure(error)
+          }
+        })
+        return saved
+      } finally {
+        this.changeSummarizing(sessionId, -1)
+      }
+    })()
+  }
+
+  /** Merge a JSON export into the Host state; existing entries win. */
+  importState(raw: unknown): Promise<boolean> {
+    if (this.api === null || this.snapshot.importPending) return Promise.resolve(false)
+    let canonical: LaterState
+    try {
+      canonical = normalizeState(raw)
+    } catch (error) {
+      this.reportFailure(error)
+      return Promise.resolve(false)
+    }
+    const api = this.api
+    this.publish({ importPending: true })
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await api.importState(canonical))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        this.reportFailure(error)
+        return false
+      } finally {
+        this.publish({ importPending: false })
       }
     })
   }

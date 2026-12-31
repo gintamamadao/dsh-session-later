@@ -12,12 +12,22 @@ const itemSchema = () => z.object({
   sessionId: z.string().min(1),
   markedAt: z.number().int().nonnegative(),
   tags: z.array(z.string().min(1).refine((value) => Array.from(value).length <= 24)).max(5).optional(),
+  summary: z.string().min(1).refine((value) => Array.from(value).length <= 300).optional(),
 }).strict()
+
+const removedItemSchema = () => itemSchema().extend({
+  removedAt: z.number().int().nonnegative(),
+})
 
 const stateSchema = () => z.object({
   version: z.literal(1),
   items: z.array(itemSchema()),
+  removed: z.array(removedItemSchema()).optional(),
   pinDisabled: z.boolean().optional(),
+  recovery: z.object({
+    skipped: z.number().int().nonnegative(),
+    backup: z.string().min(1).optional(),
+  }).optional(),
   // Runtime-only capability marker attached by SessionLaterService.getState.
   api: z.number().int().positive().optional(),
 }).strict()
@@ -27,6 +37,10 @@ const booleanSchema = () => z.boolean()
 const tagsSchema = () => z.array(
   z.string().min(1).refine((value) => Array.from(value).length <= 24),
 ).max(100)
+const summaryTextSchema = () => z.string().refine(
+  (value) => value.length === 0 || Array.from(value).length <= 300,
+)
+const summaryResultSchema = () => z.object({ summary: z.string().min(1) })
 
 const codec = (typeSymbol: string, create: () => unknown) => ({ mode: 'strict' as const, typeSymbol, create })
 
@@ -96,6 +110,34 @@ const remote = createTypertRemoteInfo({
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
+    [`${REMOTE_NAMESPACE}/setSummary`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'setSummary',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
+        parameter('summary', `${PACKAGE_NAME}#Summary`, summaryTextSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
+    [`${REMOTE_NAMESPACE}/summarize`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'summarize',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#Summary`, summaryResultSchema),
+    },
+    [`${REMOTE_NAMESPACE}/importState`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'importState',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('state', `${PACKAGE_NAME}#LaterState`, stateSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
   },
 } as any, z)
 
@@ -112,21 +154,32 @@ export const TYPERT = {
       key: REMOTE_NAMESPACE,
       exportName: 'SessionLaterService',
       members: [
-        { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState & { api: number }" },
+        { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState & { api: number; recovery?: LaterRecovery }" },
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[]): Promise<LaterState>" },
         { kind: 'method', name: 'renameTag', signature: "@Remote('renameTag') renameTag(from: string, to: string): Promise<LaterState>" },
         { kind: 'method', name: 'deleteTag', signature: "@Remote('deleteTag') deleteTag(tag: string): Promise<LaterState>" },
+        { kind: 'method', name: 'setSummary', signature: "@Remote('setSummary') setSummary(sessionId: string, summary: string): Promise<LaterState>" },
+        { kind: 'method', name: 'summarize', signature: "@Remote('summarize') summarize(sessionId: string): Promise<{ summary: string }>" },
+        { kind: 'method', name: 'importState', signature: "@Remote('importState') importState(state: LaterState): Promise<LaterState>" },
       ],
       types: [
         {
           name: 'LaterState',
-          declaration: 'export interface LaterState { version: 1; items: LaterItem[]; pinDisabled?: boolean }',
+          declaration: 'export interface LaterState { version: 1; items: LaterItem[]; removed?: RemovedLaterItem[]; pinDisabled?: boolean }',
         },
         {
           name: 'LaterItem',
-          declaration: 'export interface LaterItem { sessionId: string; markedAt: number; tags?: string[] }',
+          declaration: 'export interface LaterItem { sessionId: string; markedAt: number; tags?: string[]; summary?: string }',
+        },
+        {
+          name: 'RemovedLaterItem',
+          declaration: 'export interface RemovedLaterItem extends LaterItem { removedAt: number }',
+        },
+        {
+          name: 'LaterRecovery',
+          declaration: 'export interface LaterRecovery { skipped: number; backup?: string }',
         },
         {
           name: 'Tags',
