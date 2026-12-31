@@ -2,7 +2,7 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.0`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.1`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界

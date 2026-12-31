@@ -860,8 +860,8 @@ export function LaterPanel(props: any): React.ReactNode {
         ? h('div', { className: 'dsl-bulk-bar', role: 'group', 'aria-label': t('bulkActionsLabel') },
           h('span', { className: 'dsl-bulk-count' }, fill(t('selectedCount'), { count: selectedIds.length })),
           h('button', {
-            type: 'button', className: 'dsl-text-button',
-            style: confirmBulkRemove ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined,
+            type: 'button',
+            className: `dsl-bulk-remove${confirmBulkRemove ? ' is-confirming' : ''}`,
             disabled: bulkBusy || snapshot.phase !== 'ready',
             onClick: removeSelected,
           }, confirmBulkRemove ? fill(t('bulkRemoveConfirm'), { count: selectedIds.length }) : t('bulkRemove')),

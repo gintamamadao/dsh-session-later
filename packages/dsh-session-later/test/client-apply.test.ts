@@ -876,9 +876,12 @@ describe('built Client bundle against a DSH-shaped context', () => {
 
     const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === text)!
-    await clickElement(buttonWithText('移出所选'))
+    const removeButton = buttonWithText('移出所选')
+    expect(removeButton.className).toContain('dsl-bulk-remove')
+    expect(removeButton.className).not.toContain('is-confirming')
+    await clickElement(removeButton)
     // First click only arms the confirmation; nothing is removed yet.
-    expect(buttonWithText('确认移出 2 项')).toBeTruthy()
+    expect(buttonWithText('确认移出 2 项').className).toContain('is-confirming')
     expect(harness.hostState.items).toHaveLength(2)
     await clickElement(buttonWithText('确认移出 2 项'))
     expect(harness.hostState.items).toEqual([])

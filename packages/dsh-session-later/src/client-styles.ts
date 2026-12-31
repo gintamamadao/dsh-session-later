@@ -96,6 +96,12 @@ export const PANEL_CSS = `
 .dsl-bulk-bar { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
 .dsl-bulk-count { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .dsl-bulk-input { flex: 1; min-width: 160px; max-width: 320px; }
+.dsl-bulk-remove { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.dsl-bulk-remove:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.dsl-bulk-remove:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsl-bulk-remove:disabled { opacity: .45; cursor: default; }
+.dsl-bulk-remove.is-confirming { background: var(--dsw-alias-state-error-primary); color: #fff; }
+.dsl-bulk-remove.is-confirming:hover:not(:disabled) { background: var(--dsw-alias-state-error-primary); filter: brightness(1.08); }
 .dsl-row-side { display: flex; align-items: center; padding-right: 8px; flex: none; }
 .dsl-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; border: none; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .dsl-icon-button:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
