@@ -2,7 +2,7 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.1`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.2`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界
@@ -67,7 +67,7 @@ interface LaterState {
 - 上限 `MAX_LATER_SESSIONS = 10_000`；超限拒绝新增，不删旧数据。
 - 软删除：`setLater(id, false)` 把条目从 `items` 移入 `removed` 并写入 `removedAt`；保留 `REMOVED_RETENTION_MS` = 30 天；每次打开 / 写入按当前时间清理过期条目；上限只计活跃 `items`。重新标记同 id 时从 `removed` 恢复并保留原标签、简介与 `markedAt`。
 - 标签：每会话最多 `MAX_TAGS_PER_SESSION = 5` 个，每个 1–24 个码点（`MAX_TAG_LENGTH`）；`normalizeTagText` 做 NFC、trim、去掉开头 `#`/`＃`、合并空白、拒绝控制字符；`normalizeTagList` 大小写不敏感去重（保留首次写法）并检查上限；`normalizeStoredTags` 对已存数据严格校验，非法、重复或超限按损坏拒绝。
-- 简介：可选，`normalizeSummaryText` 做 NFC、合并空白、长度 1–`MAX_SUMMARY_LENGTH`=2000 码点、拒绝控制字符；空字符串 / 纯空白表示清除；只允许编辑活跃条目。
+- 简介：可选，`normalizeSummaryText` 做 NFC、合并空白、长度 1–`MAX_SUMMARY_LENGTH`=2000 码点、拒绝控制字符；空字符串 / 纯空白表示清除；只允许编辑活跃条目。Host 的 `src/typert.ts` 请求 / 状态 / summarize 结果 schema 直接从 `shared.ts` 读取 `MAX_SUMMARY_LENGTH`，不得写死数字（0.8.1 的 300 字写死曾导致 301–2000 字保存被网关拒绝）。
 
 ### 3.2 不变量
 
@@ -339,7 +339,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态、旧版 `pinDisabled` 不进入快照 / 导出 |
 | `test/client-apply.test.ts`（29） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手（含 api 4 旧 Host 与协商版本发送）、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、长简介折叠 / 展开、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |
-| `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、文件白名单、locale 元数据 |
+| `test/artifacts.test.ts`（6） | 包导出、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、Typert 请求 / 状态 / summarize 结果接受 2000 字并拒绝 2001 字、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。
 - CI：`.github/workflows/ci.yml` 在 push `main` 与 PR 时执行 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm build`、`pnpm test`，并用 `npm pack --dry-run --json` 校验 tarball 文件白名单。

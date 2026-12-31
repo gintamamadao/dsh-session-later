@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
-import { PACKAGE_NAME, REMOTE_NAMESPACE } from './shared.js'
+import { MAX_SUMMARY_LENGTH, MAX_TAG_LENGTH, MAX_TAGS_PER_SESSION, PACKAGE_NAME, REMOTE_NAMESPACE } from './shared.js'
 
 /**
  * Host-side Remote definitions for `ctx.remote.sessionLater`.
@@ -11,8 +11,8 @@ import { PACKAGE_NAME, REMOTE_NAMESPACE } from './shared.js'
 const itemSchema = () => z.object({
   sessionId: z.string().min(1),
   markedAt: z.number().int().nonnegative(),
-  tags: z.array(z.string().min(1).refine((value) => Array.from(value).length <= 24)).max(5).optional(),
-  summary: z.string().min(1).refine((value) => Array.from(value).length <= 300).optional(),
+  tags: z.array(z.string().min(1).refine((value) => Array.from(value).length <= MAX_TAG_LENGTH)).max(MAX_TAGS_PER_SESSION).optional(),
+  summary: z.string().min(1).refine((value) => Array.from(value).length <= MAX_SUMMARY_LENGTH).optional(),
 }).strict()
 
 const removedItemSchema = () => itemSchema().extend({
@@ -36,12 +36,14 @@ const booleanSchema = () => z.boolean()
 const numberSchema = () => z.number().int().positive()
 const importModeSchema = () => z.enum(['merge', 'replace'])
 const tagsSchema = () => z.array(
-  z.string().min(1).refine((value) => Array.from(value).length <= 24),
+  z.string().min(1).refine((value) => Array.from(value).length <= MAX_TAG_LENGTH),
 ).max(100)
 const summaryTextSchema = () => z.string().refine(
-  (value) => value.length === 0 || Array.from(value).length <= 300,
+  (value) => value.length === 0 || Array.from(value).length <= MAX_SUMMARY_LENGTH,
 )
-const summaryResultSchema = () => z.object({ summary: z.string().min(1) })
+const summaryResultSchema = () => z.object({
+  summary: z.string().min(1).refine((value) => Array.from(value).length <= MAX_SUMMARY_LENGTH),
+})
 
 const codec = (typeSymbol: string, create: () => unknown) => ({ mode: 'strict' as const, typeSymbol, create })
 

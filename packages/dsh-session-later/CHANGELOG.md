@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2 — 2026-12-31
+
+- 修复长简介无法保存：Host 的 Typert schema 仍把 `summary` 限制为 300 字（请求参数、`LaterState` / `getState` / `setSummary` 返回状态，以及 `summarize` 结果），而界面与存储已是 2000 字。现在这些 schema 统一从 `shared.ts` 读取 `MAX_SUMMARY_LENGTH`（标签限制也改读 `MAX_TAG_*` 常量），301–2000 字简介可正常保存，2001 字及以上仍拒绝。
+- 测试：`artifacts.test.ts` 新增直接校验 `TYPERT` descriptor 的回归测试，覆盖 `setSummary` 参数与 `getState` / `setSummary` 状态接受 2000 字、拒绝 2001 字；共 6 个文件 / 113 项。
+- 升级注意：本版本改变了 `./typert` schema，DSH 会按进程缓存该 manifest；从 0.8.1 更新后必须**完全退出并重开 DSH**，仅重载插件 / 刷新页面不能刷新 Host 校验规则。`HOST_API_VERSION` 仍为 5，Client / 存储格式无变化。
+
 ## 0.8.1 — 2026-12-31
 
 - 批量操作栏的「移出所选」改为 DSH 风格的中性描边按钮（不再是纯文字），轮廓清晰但不抢眼；进入确认态后仅用柔和红色边框、浅红底色与红色文字强调「确认移出 N 项」，「取消」仍是文字按钮。

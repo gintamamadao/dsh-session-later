@@ -82,6 +82,40 @@ describe('package and build artifacts', () => {
     expect(descriptors[9].parameters).toHaveLength(1)
   })
 
+  it('validates long summaries consistently in the Typert request and result schemas', async () => {
+    const built = await import('../dist/typert.js')
+    const shared = await import('../dist/shared.js')
+    const limit: number = shared.MAX_SUMMARY_LENGTH
+    expect(limit).toBeGreaterThan(300)
+    const invocations = built.TYPERT.invocations as any[]
+    const setSummary = invocations.find((descriptor) => descriptor.method === 'setSummary')
+    const summaryParam = setSummary.parameters.find((parameter: any) => parameter.name === 'summary')
+    const summarySchema = summaryParam.codec.create()
+    const long = 'x'.repeat(1000)
+    expect(summarySchema.safeParse('').success).toBe(true)
+    expect(summarySchema.safeParse(long).success).toBe(true)
+    expect(summarySchema.safeParse('x'.repeat(limit)).success).toBe(true)
+    expect(summarySchema.safeParse('x'.repeat(limit + 1)).success).toBe(false)
+
+    const state = (summary: string) => ({
+      version: 1,
+      items: [{ sessionId: 's1', markedAt: 1, summary }],
+      api: 5,
+    })
+    const getState = invocations.find((descriptor) => descriptor.method === 'getState')
+    const stateSchema = getState.result.create()
+    expect(stateSchema.safeParse(state(long)).success).toBe(true)
+    expect(stateSchema.safeParse(state('x'.repeat(limit))).success).toBe(true)
+    expect(stateSchema.safeParse(state('x'.repeat(limit + 1))).success).toBe(false)
+    const setSummaryResult = setSummary.result.create()
+    expect(setSummaryResult.safeParse(state(long)).success).toBe(true)
+
+    const summarize = invocations.find((descriptor) => descriptor.method === 'summarize')
+    const summarizeResult = summarize.result.create()
+    expect(summarizeResult.safeParse({ summary: long }).success).toBe(true)
+    expect(summarizeResult.safeParse({ summary: 'x'.repeat(limit + 1) }).success).toBe(false)
+  })
+
   it('exports a Host apply function for the bundle patch row', async () => {
     const host = await import('../dist/index.js')
     expect(typeof host.apply).toBe('function')

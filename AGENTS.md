@@ -74,6 +74,7 @@ pnpm test:later    # 仅本插件
   - `artifacts.test.ts`：打包与导出契约
 - 运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；React 由 DSH 提供，不得打进 bundle。升级前先核对 DSH 运行时版本。
 - 保持 TypeScript 严格检查与现有风格；存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互改动必须补 / 改测试。
+- 限制常量单一来源：标签 / 简介 / 摘要 / 保留期的上限统一来自 `src/shared.ts`；`src/typert.ts` 的 zod 请求 / 结果 schema 必须引用这些常量，禁止写死数字（历史 0.8.1 的 `300` 曾导致长简介保存被网关拒绝）。修改 Typert schema 后按热更新边界提醒完整重启 DSH，并在 `artifacts.test.ts` 校验实际 descriptor。
 - Client 模块：`src/client.ts`（入口 / Remote / 隐藏置顶图标占位器）、`src/client-panel.ts`（面板主组件）、`src/client-widgets.ts`（行内按钮 / 入口 / 角标）、`src/client-data-actions.ts`（导出 / 导入预览与合并或替换）、`src/client-removed.ts`（最近移出与批量操作）、`src/client-glyphs.ts`、`src/client-styles.ts`、`src/client-dict.ts`；Host 摘要逻辑在 `src/summarize.ts`；保持职责边界。
 - 热重载安全：注册与资源都经 `ctx.effect` / disposer 托管；locale 重复注册失败不阻断激活；卸载后可再次 `apply`。
 - CI：`.github/workflows/ci.yml` 在 push / PR 时执行 install、typecheck、build、test，并用 `npm pack --dry-run --json` 校验 tarball 文件白名单；不替代实机回归。
