@@ -2,7 +2,7 @@
 
 每次升级 DSH 或插件后按此回归，约 5 分钟。操作说明见 [GUIDE.md](./GUIDE.md)，设计与依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
-- 基线：DSH `0.4.0-rc.2`，插件 `0.8.2`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
+- 基线：DSH `0.4.0-rc.2`，插件 `0.8.3`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
 - 升级前记录：旧 / 新 DSH 版本、插件版本 / 提交、profile 安装方式（本地 `link:` 或 npm）；保留可回退版本
 
 ## 1. 自动检查
@@ -33,7 +33,7 @@ pnpm test
 ## 2. 加载与插槽
 
 - [ ] 插件管理器：`include:dsh-session-later` 为 `enabled: true`、`fiberPhase: "active"`；重载 / 安装结果为 `applied`，无相关 warning
-- [ ] **插件** 页显示「稍后」、版本 `0.8.2`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
+- [ ] **插件** 页显示「稍后」、版本 `0.8.3`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
 - [ ] `cordis_inspect` 的 `Slots.listSubTree`：
   - `sidebar.workspaces.session.row.action`：`session-later`（order 150）active；原生 `pin`（order 200, priority 0）之上有我们的 `pin` 占位器（order 200, priority −1，渲染 `null`）；无开关，始终生效
   - `sidebar.session.row.trailing`：`session-later-marker`（35）active
@@ -69,6 +69,7 @@ pnpm test
 - [ ] 「编辑简介」展开行内编辑框：保存新简介（1–2000 字）、超 2000 字报错不改、清除简介后行内简介消失并提示「已清除简介」；失效行的「生成简介」按钮禁用
 - [ ] 生成一条超过约 120 字的简介：行内默认折叠 3 行并显示「展开」；点「展开」显示全文、按钮变「收起」，再点收起；展开 / 收起不改变存储内容，简介文本可选中复制
 - [ ] 保存一条 301–2000 字的简介（自动生成或「编辑简介」手动保存）应成功写入并在重启后保留，不再出现 `sessionLater/setSummary` / `wire field "summary"` / `boundary validation` 错误；2001 字及以上仍被界面和 Host 拒绝
+- [ ] 生成一条新简介：应为 2–3 句、约 150–200 字、无 Markdown 标题 / 列表 / 加粗 / 代码块；不出现“上下文压缩检查点”“时间提醒”“技能目录”等注入内容，不写过时阶段报告；长简介仍可折叠 / 展开查看全文
 - [ ] 单条移出后出现「已移出「标题」」提示，点「撤销」恢复且标签 / 简介仍在；「关闭」只收起提示
 - [ ] 「最近移出」内「永久删除」与「清空最近移出」均需二次确认（确认文案含数量）；确认后条目从 `removed` 中消失且不再显示；搜索与标签筛选作用于最近移出
 - [ ] 最近移出可多选：勾选两行点「恢复所选」两行回到活跃列表；再勾选剩余行点「永久删除所选」→「确认永久删除 1 项」后删除；提示文案与数量一致
@@ -147,7 +148,7 @@ pnpm test
 
 - [ ] 重启 DSH 后标记与标签仍在；测试后恢复
 - [ ] 标记 / 移出 / 导出导入不写会话日志、不改会话内容；任何情况下不调用 `pinSession` / `unpinSession` / `archiveSession` / `unarchiveSession` / `sessionStatus`，不改写 `workspace.json`
-- [ ] 点击「生成简介」时只读取该会话表面：只提取前 20 条 `user/message` / `assistant/message` 的 text block（系统 / 开发者 / 工具消息不在提示里；每条截断 4000 码点），模型调用走 DSH `llm` 的当前默认模型并传 `reasoningEffort: off` / `maxTokens: 1200`；可在测试或调试日志确认只有这 20 条进入提示
+- [ ] 点击「生成简介」时只读取真实对话：`user/message` 且 `source.kind` 为 `user`/`im`，`assistant/message` 且 `source.kind` 为 `model`；压缩检查点、运行时上下文、技能目录、时间提醒、工作区规则等用户角色注入与工具结果都不得进入提示；选首个用户回合 + 最近 4 个用户回合（每回合取用户消息和最后助手回复，每条 ≤4000 字），模型调用传 `reasoningEffort: off` / `maxTokens: 500`
 - [ ] 不点击「生成简介」时不读取会话内容、不调用模型；仍然无遥测、无其它网络请求；跨窗口只发同源 `BroadcastChannel` 的 `'changed'`
 - [ ] 置顶相关只有一项 UI 行为：通过 `sidebar.workspaces.session.row.action` 的 `pin` 占位器隐藏行内置顶图标；不读取 / 修改 `pinnedSessionIds`，不调用 `remote.workspace`，不修改共享服务，不注入 CSS，不隐藏或改写会话菜单项
 - [ ] 导出文件含会话 ID、标签、简介与回收站条目，界面与文档提示妥善保管；合并导入不覆盖已有条目
@@ -200,7 +201,7 @@ pnpm test
 | 图标仍为时钟 | 旧 bundle / 缓存；确认含 `session-later.bookmark`，刷新或重装 |
 | 存储损坏后不加载 | 有意的保护：停止 DSH，备份后修正或删除 `session_later.json` 再重启 |
 | HMR 后消失 / 重复注册 | 页面同步错误；`ctx.effect` 清理器、locale 回退是否生效；必要时刷新 / 重启 |
-| 行内置顶图标仍在 | 确认插件已启用且为 `0.8.2` 构建；查 `pin` 占位器（`id:'pin', order:200, priority:-1`）是否注册、原生 `pin` 是否仍为 priority 0；查看 console 是否 `slot unavailable` 警告；无开关 |
+| 行内置顶图标仍在 | 确认插件已启用且为 `0.8.3` 构建；查 `pin` 占位器（`id:'pin', order:200, priority:-1`）是否注册、原生 `pin` 是否仍为 priority 0；查看 console 是否 `slot unavailable` 警告；无开关 |
 | 会话菜单置顶不生效 / 被撤销 | 插件不调用置顶接口；确认是否仍加载旧版（如 0.7.0）或其它插件行为，必要时完全重启 DSH |
 | 标签按钮不可用 / 保存失败 | `phase` 是否 `ready`；是否 `pending`；Host 是否已重载含新 Remote；看 Toast（字符限制、上限、未标记会话）；确认会话仍在「稍后」 |
 | 标签筛选结果不对 | 多选标签 AND、与搜索 AND；「未加标签」互斥；已不存在标签被忽略；是否被旧窗口写丢 `tags` |
@@ -209,7 +210,7 @@ pnpm test
 | 面板提示 Host 版本过旧（升级后） | Host 的 `getState.api` 低于 4 或缺失：Host 仍是 0.5 或更旧构建 / 未挂载；更新或重载 Host 插件 |
 | 旧窗口操作后提示「插件已更新，请刷新页面后再操作」 | Client 的 `version` 低于兼容下限（4）、高于 Host 当前协议或缺失，被 Host 区间校验拒绝；刷新该窗口或更新 Host 插件；兼容区间内的旧页面不应再被拒绝 |
 | 「生成简介」一直转 / 报错 | 该会话是否仍在活跃列表；Host 是否提供 `sessionQuery` / `llm` / `agentDefaultModel`；模型配置与网络是否可用；是否没有用户 / 助手文本消息；看 Toast / 横幅错误 |
-| 「生成简介」内容不对 | 只取前 20 条用户 / 助手消息（忽略工具 / 系统消息），每条截断 4000 码点；模型输出本身可能不准确，可重新生成；长简介默认折叠 3 行，可展开查看全文 |
+| 「生成简介」内容不对 | 只取真实用户 / 助手对话的首个 + 最近 4 个用户回合（按来源过滤压缩检查点、上下文、技能目录、时间提醒等注入，每条 ≤4000 码点）；要求 2–3 句、150–200 字纯文本并限制 500 tokens；模型输出仍可能不准确，可重新生成；长简介默认折叠 3 行，可展开查看全文 |
 | 移出后找不到 / 恢复不了 | 条目是否在 `removed` 中；是否已超过 30 天被清理；本机是否有更新的导入 / 旧窗口覆盖；`setLater(id, true)` 是否成功 |
 | 导出 / 导入失败 | 导出是否被浏览器拦截下载；导入 JSON 是否被 `normalizeState` 拒绝（版本、字段、重复 id）；看 Toast 错误 |
 | 启动后出现「已跳过 N 处损坏数据」 | 查看同目录 `session_later_backup_*.json`；坏条目被跳过，好条目已写回；未知版本仍需人工 / 升级处理 |

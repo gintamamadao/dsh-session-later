@@ -1,26 +1,32 @@
 import {
   SUMMARY_MESSAGE_CHARS,
-  SUMMARY_MESSAGE_COUNT,
   SUMMARY_OUTPUT_MAX_TOKENS,
+  SUMMARY_RECENT_TURNS,
   sanitizeSummaryDraft,
 } from './shared.js'
 
 /**
- * Host-side helper that turns the first few owner/assistant messages of one
- * Session into a summary through DSH's configured default model.
+ * Host-side helper that turns representative real dialogue into a concise
+ * summary through DSH's configured default model.
  *
- * Only `user/message` and `assistant/message` text blocks are read; system,
- * developer and tool messages are ignored. Each message is capped at
- * SUMMARY_MESSAGE_CHARS before it leaves the Host; the first
- * SUMMARY_MESSAGE_COUNT messages are used.
+ * Only `user/message` (source kind user / im) and `assistant/message`
+ * (source kind model) text blocks are read. System-injected user messages such
+ * as compaction checkpoints, runtime context, skill catalogs, time context and
+ * agent instructions are ignored. Selection keeps the first user turn and the
+ * last few user turns with each turn's last assistant reply, so the summary
+ * reflects the current state instead of an early slice of a long session.
  */
 
 export const SUMMARY_PROMPT_SYSTEM = [
-  '你是会话摘要助手。下面给出的是一次会话开头的若干条消息（长消息已截断）。',
-  '请用中文写一段结构清晰的摘要（建议 2–5 句、尽量不超过 800 字），',
-  '说明用户想解决什么问题、会话中讨论的关键内容或决定，以及当前进展或下一步。',
-  '只使用给出的内容，不要编造，也不要添加标题或项目符号。',
-].join('')
+  '你是会话摘要助手。根据给出的真实用户与助手对话，写一条帮助用户快速回忆当前任务的简介。',
+  '',
+  '严格要求：',
+  '1. 只输出一段纯文本，2–3 句话，正文控制在 150–200 个汉字左右。',
+  '2. 说明用户的目标或需求、已经完成或确认的结果，以及当前进展或下一步。',
+  '3. 禁止 Markdown 标题、列表、编号、加粗、代码块、表格或链接；不要以“摘要：”开头，不要分段。',
+  '4. 以给出对话的最新状态为准，不要写成阶段报告，不要编造没有出现的内容。',
+  '示例：用户希望……；目前已经完成……，正在……，下一步……。',
+].join('\n')
 
 export interface SummaryMessage {
   readonly role: 'user' | 'assistant'
@@ -47,29 +53,52 @@ function truncate(text: string, maxChars: number): string {
   return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : text
 }
 
+/** Feed mostly plain prose to the model so it is less likely to mirror chat Markdown. */
+function plainExcerpt(text: string): string {
+  return text
+    .replace(/```[^\n]*\n?/g, ' ')
+    .replace(/^\s*#{1,6}\s*/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)、])\s+/gm, '')
+    .replace(/\*\*|__/g, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/<im-chat[^>]*\/>/g, ' ')
+    .replace(/<\/?im-message[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function sourceKind(value: unknown): string | undefined {
+  if (!isRecord(value) || !isRecord(value.source)) return undefined
+  return typeof value.source.kind === 'string' ? value.source.kind : undefined
+}
+
 function messageFromSurfaceEvent(event: unknown): SummaryMessage | null {
   if (!isRecord(event) || !isRecord(event.data)) return null
   if (event.type === 'user/message') {
     const data = event.data
     if (data.role !== undefined && data.role !== 'user') return null
+    // Real user input is source.kind "user"; IM input is "im". Everything else
+    // on the user role (compaction checkpoints, runtime context, skill
+    // catalogs, time reminders, instructions...) is system-injected context.
+    const kind = sourceKind(data)
+    if (kind !== undefined && kind !== 'user' && kind !== 'im') return null
     const text = contentText(data.content)
     return text.length > 0 ? { role: 'user', text } : null
   }
   if (event.type === 'assistant/message') {
-    const message = isRecord(event.data.message) ? event.data.message : event.data
+    const data = event.data
+    const message = isRecord(data.message) ? data.message : data
     if (message.role !== undefined && message.role !== 'assistant') return null
+    const kind = sourceKind(message) ?? sourceKind(data)
+    if (kind !== undefined && kind !== 'model') return null
     const text = contentText(message.content)
     return text.length > 0 ? { role: 'assistant', text } : null
   }
   return null
 }
 
-/**
- * Extract the first batch of non-empty owner/assistant messages from a DSH
- * `SessionSurfaceSnapshot.events`-shaped list, or from `deriveMessages()`
- * shaped messages when `derived` is true.
- */
-export function extractSummaryMessages(events: readonly unknown[], derived = false): SummaryMessage[] {
+/** Collect real dialogue in chronological order, without system-injected user messages. */
+function collectDialogue(events: readonly unknown[], derived: boolean): SummaryMessage[] {
   const messages: SummaryMessage[] = []
   for (const event of events) {
     let message: SummaryMessage | null
@@ -77,16 +106,59 @@ export function extractSummaryMessages(events: readonly unknown[], derived = fal
       if (!isRecord(event)) continue
       const role = event.role
       if (role !== 'user' && role !== 'assistant') continue
+      const kind = sourceKind(event)
+      if (role === 'user' && kind !== undefined && kind !== 'user' && kind !== 'im') continue
+      if (role === 'assistant' && kind !== undefined && kind !== 'model') continue
       const text = contentText(event.content)
       message = text.length > 0 ? { role, text } : null
     } else {
       message = messageFromSurfaceEvent(event)
     }
-    if (message === null) continue
-    messages.push({ role: message.role, text: truncate(message.text, SUMMARY_MESSAGE_CHARS) })
-    if (messages.length >= SUMMARY_MESSAGE_COUNT) break
+    if (message !== null) messages.push(message)
   }
   return messages
+}
+
+/** First turn + the last few turns, with each turn's last assistant reply. */
+function selectSummaryMessages(dialogue: readonly SummaryMessage[]): SummaryMessage[] {
+  if (dialogue.length === 0) return []
+  const turns: Array<{ user: SummaryMessage; assistants: SummaryMessage[] }> = []
+  for (const message of dialogue) {
+    if (message.role === 'user') {
+      turns.push({ user: message, assistants: [] })
+    } else if (turns.length > 0) {
+      turns[turns.length - 1].assistants.push(message)
+    }
+  }
+  if (turns.length === 0) {
+    return dialogue.slice(-SUMMARY_RECENT_TURNS).map((message) => ({
+      role: message.role,
+      text: truncate(plainExcerpt(message.text), SUMMARY_MESSAGE_CHARS),
+    }))
+  }
+  const selectedTurns = new Set<number>([0])
+  for (let index = Math.max(0, turns.length - SUMMARY_RECENT_TURNS); index < turns.length; index += 1) {
+    selectedTurns.add(index)
+  }
+  const selected: SummaryMessage[] = []
+  for (const index of [...selectedTurns].sort((left, right) => left - right)) {
+    const turn = turns[index]
+    selected.push({ role: 'user', text: truncate(plainExcerpt(turn.user.text), SUMMARY_MESSAGE_CHARS) })
+    const assistant = turn.assistants[turn.assistants.length - 1]
+    if (assistant !== undefined) {
+      selected.push({ role: 'assistant', text: truncate(plainExcerpt(assistant.text), SUMMARY_MESSAGE_CHARS) })
+    }
+  }
+  return selected
+}
+
+/**
+ * Extract the representative real messages from a DSH
+ * `SessionSurfaceSnapshot.events`-shaped list, or from `deriveMessages()`
+ * shaped messages when `derived` is true.
+ */
+export function extractSummaryMessages(events: readonly unknown[], derived = false): SummaryMessage[] {
+  return selectSummaryMessages(collectDialogue(events, derived))
 }
 
 export function buildSummaryPrompt(messages: readonly SummaryMessage[]): string {
@@ -95,7 +167,7 @@ export function buildSummaryPrompt(messages: readonly SummaryMessage[]): string 
     .join('\n\n')
 }
 
-/** Read the first batch of owner/assistant messages; live or persisted, never mutating the Session. */
+/** Read representative real dialogue; live or persisted, never mutating the Session. */
 export async function readSummaryMessages(ctx: any, sessionId: string): Promise<SummaryMessage[]> {
   const sessionQuery = typeof ctx.get === 'function' ? ctx.get('sessionQuery') : undefined
   if (sessionQuery !== undefined && typeof sessionQuery.readSurface === 'function') {
@@ -120,7 +192,7 @@ export async function readSummaryMessages(ctx: any, sessionId: string): Promise<
   return []
 }
 
-/** Generate one summary of the first batch of owner/assistant messages. */
+/** Generate one concise summary of the representative real dialogue. */
 export async function generateSummary(ctx: any, sessionId: string): Promise<string> {
   const messages = await readSummaryMessages(ctx, sessionId)
   if (messages.length === 0) throw new Error('该会话没有可用于生成简介的对话内容')
@@ -139,10 +211,9 @@ export async function generateSummary(ctx: any, sessionId: string): Promise<stri
   const callConfig: Record<string, unknown> = {
     provider: selection.provider,
     model: selection.model,
-    // A short session summary needs no chain-of-thought. Leaving this unset
-    // falls back to the provider's default effort (often "high"), which can
-    // spend the entire output budget on reasoning and leave no visible text
-    // for the summary.
+    // A short summary needs no chain-of-thought. Leaving this unset falls back
+    // to the provider's default effort (often "high"), which can spend the
+    // entire output budget on reasoning and leave no visible text.
     reasoningEffort: 'off',
     maxTokens: SUMMARY_OUTPUT_MAX_TOKENS,
   }

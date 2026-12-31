@@ -4,7 +4,6 @@ import {
   MAX_TAG_LENGTH,
   MAX_TAGS_PER_SESSION,
   REMOVED_RETENTION_DAYS,
-  SUMMARY_MESSAGE_COUNT,
   normalizeSummaryText,
   normalizeTagText,
 } from './shared.js'
@@ -518,8 +517,8 @@ export function LaterPanel(props: any): React.ReactNode {
             type: 'button',
             className: 'dsl-text-button dsl-summary-btn',
             title: confirmSummaryId === row.sessionId && !summaryAccepted
-              ? fill(t('summaryConfirmHint'), { count: SUMMARY_MESSAGE_COUNT })
-              : fill(t('summaryHint'), { count: SUMMARY_MESSAGE_COUNT }),
+              ? t('summaryConfirmHint')
+              : t('summaryHint'),
             'aria-label': fill(t('removeLabel'), {
               action: t(confirmSummaryId === row.sessionId && !summaryAccepted
                 ? 'confirmSummary'
@@ -905,5 +904,5 @@ export function LaterPanel(props: any): React.ReactNode {
         },
       }),
       h(DataActions, { store, snapshot, t, notify }),
-      h('p', { className: 'dsl-footer' }, fill(t('footerNote'), { count: SUMMARY_MESSAGE_COUNT }))))
+      h('p', { className: 'dsl-footer' }, t('footerNote'))))
 }

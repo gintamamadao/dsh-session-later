@@ -198,19 +198,41 @@ describe('Host service in a real Cordis context', () => {
     expect(host.backups.size).toBe(0)
   })
 
-  it('summarizes the first twenty owner/assistant messages with the default model and stores the result', async () => {
+  it('summarizes representative real dialogue and ignores system-injected user messages', async () => {
     const events: any[] = []
-    for (let index = 1; index <= 21; index += 1) {
-      if (index % 2 === 1) {
-        events.push({ type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: `消息${index}` }] } })
-      } else {
-        events.push({
-          type: 'assistant/message',
-          data: { role: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `消息${index}` }] } },
-        })
-      }
-      events.push({ type: 'tool/result', data: { message: { role: 'tool', content: [{ type: 'text', text: `工具结果${index}` }] } } })
+    const addUser = (text: string, kind = 'user') => events.push({
+      type: 'user/message',
+      data: { role: 'user', content: [{ type: 'text', text }], source: { kind } },
+    })
+    const addAssistant = (text: string, withTool = false) => {
+      const content: any[] = [{ type: 'text', text }]
+      if (withTool) content.push({ type: 'tool-call', id: 'tool', name: 'bash', arguments: '{}' })
+      events.push({
+        type: 'assistant/message',
+        data: { role: 'assistant', message: { role: 'assistant', content, source: { kind: 'model' } } },
+      })
     }
+    // System-injected user-role payloads must never reach the prompt.
+    addUser('上下文压缩检查点：旧的交接摘要'.repeat(500), 'compact-checkpoint')
+    addUser('技能目录与说明', 'skill-catalog')
+    addUser('时间提醒：现在是某个时间点', 'time-context')
+    addUser('运行时上下文：工作区与权限', 'runtime-context')
+    addUser('AGENTS.md 规则与身份注入', 'agent-instructions')
+
+    addUser('最初目标：整理发布清单')
+    addAssistant('我先看一下仓库', true)
+    addAssistant('第一轮结论：已完成清单初稿')
+    for (let index = 2; index <= 6; index += 1) {
+      addUser(`中间诉求${index}`)
+      addAssistant(`中间进度${index}`, true)
+      addAssistant(`阶段结论${index}`)
+    }
+    addUser('最新诉求：把简介生成质量改好')
+    addAssistant('最新进度：已定位到上下文注入问题', true)
+    addAssistant('最新结论：已完成来源过滤与近期选材')
+    addUser('时间提醒：对话之后的时间注入', 'time-context')
+    events.push({ type: 'tool/result', data: { message: { role: 'tool', content: [{ type: 'text', text: '工具结果' }] } } })
+
     const captured: any[] = []
     const llm = {
       async prepareCall(config: any) {
@@ -236,12 +258,25 @@ describe('Host service in a real Cordis context', () => {
     const result = await service.summarize('session-s', V)
     expect(result).toEqual({ summary: '摘要内容' })
     expect(captured).toHaveLength(1)
-    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'off', maxTokens: 1200 })
+    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'off', maxTokens: 500 })
+    expect(captured[0].system).toContain('禁止 Markdown')
+    expect(captured[0].system).toContain('150–200')
     const prompt = captured[0].messages[0].content[0].text
-    expect(prompt).toContain('消息1')
-    expect(prompt).toContain('消息20')
-    expect(prompt).not.toContain('消息21')
-    expect(prompt).not.toContain('工具结果')
+    // First turn and the last four turns are kept, with each turn's final assistant reply.
+    expect(prompt).toContain('最初目标：整理发布清单')
+    expect(prompt).toContain('第一轮结论：已完成清单初稿')
+    expect(prompt).not.toContain('我先看一下仓库')
+    expect(prompt).toContain('中间诉求4')
+    expect(prompt).toContain('阶段结论4')
+    expect(prompt).not.toContain('中间诉求2')
+    expect(prompt).not.toContain('中间诉求3')
+    expect(prompt).not.toContain('阶段结论2')
+    expect(prompt).toContain('最新诉求：把简介生成质量改好')
+    expect(prompt).toContain('最新结论：已完成来源过滤与近期选材')
+    // Injected user-role context and tool results are excluded.
+    for (const injected of ['上下文压缩检查点', '技能目录与说明', '时间提醒', '运行时上下文', 'AGENTS.md 规则', '工具结果']) {
+      expect(prompt).not.toContain(injected)
+    }
 
     const saved = await service.setSummary('session-s', result.summary, V)
     expect(saved.items[0].summary).toBe('摘要内容')

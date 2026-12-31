@@ -9,6 +9,7 @@ import {
 import {
   MAX_LATER_SESSIONS,
   MAX_SUMMARY_LENGTH,
+  SUMMARY_GENERATED_MAX_CHARS,
   REMOVED_RETENTION_MS,
   normalizeState,
   normalizeSummaryText,
@@ -17,6 +18,7 @@ import {
   planImport,
   recoverState,
   sameState,
+  sanitizeSummaryDraft,
 } from '../src/shared.js'
 
 class MemoryKv {
@@ -137,6 +139,15 @@ describe('normalizeState', () => {
     expect(() => normalizeTagList(['1', '2', '3', '4', '5', '6'])).toThrow('最多 5 个标签')
     expect(() => normalizeTagList('not an array')).toThrow()
     expect(normalizeTagList(Array.from({ length: 6 }, (_, index) => `tag${index % 2}`))).toEqual(['tag0', 'tag1'])
+  })
+
+  it('turns generated drafts into plain text and cuts only at a sentence boundary', () => {
+    expect(sanitizeSummaryDraft('## 摘要：\n- **第一句**。\n- 第二句。')).toBe('第一句。 第二句。')
+    const long = `${'甲'.repeat(200)}。${'乙'.repeat(200)}。${'丙'.repeat(300)}`
+    const out = sanitizeSummaryDraft(long)
+    expect(out).toBe(`${'甲'.repeat(200)}。${'乙'.repeat(200)}。`)
+    expect(Array.from(out).length).toBeLessThanOrEqual(SUMMARY_GENERATED_MAX_CHARS)
+    expect(sanitizeSummaryDraft('短摘要。')).toBe('短摘要。')
   })
 
   it('normalizes summaries and accepts soft-deleted entries with a timestamp', () => {

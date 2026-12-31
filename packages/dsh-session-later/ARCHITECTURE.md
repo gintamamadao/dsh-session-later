@@ -2,14 +2,14 @@
 
 本文记录插件的设计不变量、失败模式、DSH 依赖契约与升级策略。逐项回归见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)。
 
-- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.2`
+- 基线：DSH `0.4.0-rc.2`（Desktop/macOS 实测），插件 `0.8.3`
 - 声明范围：`engines.dsh: ^0.4.0-rc.2`、`engines.node: ^22.19.0 || >=24.0.0`
 
 ## 1. 目标与边界
 
 - **手动清单**：标记一直保留，只有手动移出才离开活跃列表；移出是软删除，保留 30 天供恢复，随后自动清理；没有定时唤醒或提醒。
 - **本机、最小数据**：活跃条目存 `sessionId`、`markedAt`、用户标签 `tags` 与可选简介 `summary`；移出条目额外存 `removedAt`。不保存完整对话、标题、路径或备注。
-- **默认不联网、不调用模型**：唯一例外是用户点击「生成简介」时，读取该会话前 20 条用户 / 助手消息的文本片段（每条最多 4000 字，过长截断，系统 / 开发者 / 工具消息忽略），经 DSH 当前默认模型生成摘要（输出上限 1200 tokens、提示尽量 800 字内，存储上限 2000 字）；不点击不读取、不调用，无遥测。
+- **默认不联网、不调用模型**：唯一例外是用户点击「生成简介」时，读取该会话真实用户 / 助手对话（过滤压缩检查点、运行时上下文、技能目录、时间提醒、工作区规则等系统注入内容；每条最多 4000 字），选首个用户回合 + 最近 4 个用户回合及各自最后助手回复，经 DSH 当前默认模型生成 2–3 句、150–200 字纯文本摘要（输出上限 500 tokens；结果清理 Markdown 并按句号截断到 500 字安全上限；存储 / 手动编辑上限 2000 字）；不点击不读取、不调用，无遥测。
 - **不破坏 DSH 状态**：不写会话日志，不调用归档 / 未读 / 置顶 / 取消置顶接口；生成简介只读会话表面。唯一相关 UI 行为是覆盖侧栏会话行的原生 `pin` 图标插槽使其不显示，不改置顶状态。
 - **只用公开集成面**：DSH 插槽、标准 hooks、Remote、主题 token；不 require 其它 DSH 客户端包，不写宿主 DOM。
 
@@ -40,7 +40,7 @@ Client（浏览器 / React）
 | `src/store.ts` | JSON KV 打开 / 部分恢复 / 备份 / 串行写入 / 关闭；`setLater`（软删除与恢复）、`setTags`、`setSummary`、`renameTag`、`deleteTag`、`importState`（合并 / 替换）、`deleteRemoved`、`clearRemoved`、`pruneExpired` |
 | `src/index.ts` | `SessionLaterService`（`Service.init` 打开存储、十个 Remote 方法、每小时 `pruneExpired`、卸载时清理定时器并 `close`）与 `./typert` 标记 |
 | `src/typert.ts` | Host Remote 描述符与 zod codec（`TYPERT`） |
-| `src/summarize.ts` | Host 侧摘要：按会话表面提取前 20 条用户 / 助手文本（每条上限 4000 码点），构造提示并通过当前默认模型生成简介（关闭思考、1200 tokens） |
+| `src/summarize.ts` | Host 侧摘要：按 `source.kind` 过滤真实用户 / 助手对话；选首个 + 最近 4 个用户回合（每回合取用户消息和最后助手回复，每条上限 4000 码点）；构造纯文本摘要提示（关闭思考、500 tokens）；结果清理 Markdown 并按句子边界截断 |
 | `src/later-client-store.ts` | `LaterClientSnapshot`、`LaterApi`、串行队列、`refresh` / `setLater` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState` |
 | `src/view.ts` | 纯函数：`buildRows`（含简介与 `removedAt`）、`collectTags`、`filterRows`（搜索 + 标签 AND + 未加标签）、`formatRelative`、`basename` |
 | `src/client.ts` | Client 入口：locale、Remote 挂载与版本握手、插槽与菜单（含隐藏行内置顶图标）、`apply` / 清理 |
@@ -81,7 +81,7 @@ interface LaterState {
 8. **Host 唯一状态源**：窗口之间只互发 `'changed'` 通知；每次写入结果以 Host 返回的 `LaterState` 为准。
 9. **资源可释放**：插槽、菜单、Remote 挂载、locale、监听器、定时器与 `BroadcastChannel` 随 fiber 释放；同一页面可重复 `apply`。
 10. **导入有合并 / 替换两种模式**：`importState(raw, mode)` 先按 `normalizeState` 校验传入的导出状态并清理过期 `removed`；`merge`（默认）只新增本机 `items` / `removed` 中都不存在的 `sessionId`，已有条目保留；`replace` 用导入的活跃 / 移出条目整体替换（同样受 10000 上限约束）；两种模式都忽略旧版导入状态里的 `pinDisabled` 字段。
-11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取并只保留 `user/message`、`assistant/message` 的 text block，取前 20 条、每条截断 4000 码点；不写会话日志。模型调用 60 秒超时、`maxTokens: 1200`，并显式传 `reasoningEffort: 'off'` 关闭思考（不沿用默认模型的 High，避免思考占满输出额度导致没有可见正文）；生成结果经 `sanitizeSummaryDraft` 清洗 / 截断到 2000 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介。长简介（>120 码点）在面板折叠 3 行，`SummaryText` 提供展开 / 收起，不改存储内容。
+11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取 `user/message` / `assistant/message`。只保留真实用户（`source.kind` 为 `user` / `im`）和助手（`source.kind` 为 `model`）的 text block；`compact-checkpoint`、`runtime-context`、`skill-catalog`、`time-context`、`agent-instructions` 等用户角色注入与工具结果全部忽略。选材为首个用户回合 + 最近 `SUMMARY_RECENT_TURNS`=4 个用户回合，每回合取用户消息和该回合最后一条助手回复，每条截断 4000 码点；送入模型前去掉 Markdown 标记。不写会话日志。模型调用 60 秒超时、`maxTokens: 500`，并显式传 `reasoningEffort: 'off'` 关闭思考（不沿用默认模型的 High，避免思考占满输出额度导致没有可见正文）；提示要求 2–3 句、150–200 字纯文本并禁止 Markdown；生成结果经 `sanitizeSummaryDraft` 清理格式并按句号截断到 `SUMMARY_GENERATED_MAX_CHARS`=500 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介（手动 / 存储上限仍为 2000 码点）。长简介（>120 码点）在面板折叠 3 行，`SummaryText` 提供展开 / 收起，不改存储内容。
 12. **兼容区间协商，不要求版本相等**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`。Client 在 `getState` 读到 Host 的 `api` 后取 `min(HOST_API_VERSION, api)` 作为协商版本；Host 接受 `MIN_COMPATIBLE_CLIENT_API`（4）到 `HOST_API_VERSION`（5）的整数，区间外或缺失时抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」。当前 Host 0.6+（api ≥ 4）与 Client 0.8 在共同方法上可互相工作；旧页面不会因为 Host 升了一个兼容版本就被整体拒绝写入。
 13. **回收站可提前清理**：`deleteRemoved(id)` 永久删除单条，`clearRemoved()` 清空全部；`pruneExpired()` 在 Host 启动后每小时运行，加上打开 / 写入时的 `pruneRemoved` 共同执行 30 天保留期。
 
@@ -207,7 +207,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 - **标签编辑**：回车 / `,` / `，` 提交；支持粘贴多个标签；显示 `2/5` 计数，满 5 个禁用输入；用 `compositionstart/end` + `isComposing` 保护中文输入法；Esc /「完成」收起并还原焦点到标签按钮；编辑区不是行主按钮的子元素，行被移除时自动收起；联想只列该会话未使用的已有标签，并按输入过滤。
 - **标签筛选与管理**：标签栏包含「未加标签」、标签（使用数降序、大小写不敏感合并）、展开全部（>20）与「管理标签」；多选 AND、与搜索 AND、「未加标签」与具体标签互斥；陈旧选择自动清理；管理区支持重命名 / 删除（删除二次确认），走 Host 全局原子操作。
 - **多选与批量**：每行复选框；批量栏显示已选数、批量加标签（5 个上限预检，任一超限整批不执行）、二次确认移出所选、清除选择；消失的行自动移出选择。
-- **简介**：本页首次点击行右侧按钮时先进入确认态「确认发送给当前模型」并说明将读取前 20 条片段；再次点击才触发 `store.summarize(id)`（确认后本页后续生成不再询问）。请求期间 `summarizing` 集合包含该 id，按钮显示「正在生成简介…」并禁用；成功后显示简介并把按钮改为「重新生成简介」，失败保留旧简介并走 `lastError` / Toast；生成不改变标签，标签修改不改变简介。点「编辑简介」展开行内编辑框，可保存（1–2000 字）或清除；失效行禁用生成按钮。简介显示从行内主按钮移出为行下方的 `SummaryText`，超过 120 码点时默认折叠 3 行并显示「展开 / 收起」，文本可选中且不再嵌套在打开会话的按钮里。
+- **简介**：本页首次点击行右侧按钮时先进入确认态「确认发送给当前模型」并说明将读取近期真实对话与关键结论（自动过滤系统注入）；再次点击才触发 `store.summarize(id)`（确认后本页后续生成不再询问）。请求期间 `summarizing` 集合包含该 id，按钮显示「正在生成简介…」并禁用；成功后显示简介并把按钮改为「重新生成简介」，失败保留旧简介并走 `lastError` / Toast；生成不改变标签，标签修改不改变简介。点「编辑简介」展开行内编辑框，可保存（1–2000 字）或清除；失效行禁用生成按钮。简介显示从行内主按钮移出为行下方的 `SummaryText`，超过 120 码点时默认折叠 3 行并显示「展开 / 收起」，文本可选中且不再嵌套在打开会话的按钮里。
 - **标签管理**：`managerStats` 合并活跃与 `removed` 行的标签并显示「活跃 N · 最近移出 M」计数；管理区的重命名 / 删除同时影响回收站（Host 全局操作），筛选栏仍只统计活跃条目。
 - **回收站批量**：`RemovedSection` 复选多行后可「恢复所选」（`Promise.all(setLater(id,true))`）或「永久删除所选」（逐条 `deleteRemoved`，需二次确认；Store 的 `removedPending` 单飞）；搜索 / 标签筛选同样作用于此处。
 - **撤销与回收站**：单条移出成功后出现可关闭的「已移出「标题」」提示，点「撤销」调用 `setLater(id, true)`；回收站的永久删除 / 清空需二次确认，由 `removedPending` 单飞；空态在回收站非空时显示「查看最近移出（N）」入口。
@@ -234,7 +234,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 2. 同一 Host 混用旧版窗口：0.6+ 的旧 Client（wire version 4）可继续读写兼容方法；只有低于兼容下限、高于 Host 当前协议或缺少 `clientVersion` 的页面才会被拒绝并提示刷新。不再因为 Host 升了一个兼容版本就整体失效。
 3. 上限 10000 条；视图层基准（Node，10000 条）：`buildRows` ~1.8ms、`collectTags` ~1.6ms、单次 `filterRows` ~0.2–1.8ms，不含 React 渲染；真实浏览器大列表、深色主题、极窄窗口未实机压测。
 4. 「最近移出」默认保留 30 天，期间被移出的 `sessionId`、标签与简介仍留在本机存储与导出文件中；需要彻底清除时应在到期前删除该 KV 文件或等待自动清理。
-5. 简介由当前默认模型生成；模型提供方可能位于远端，点击生成即把前 20 条用户 / 助手消息的文本片段（每条 ≤4000 码点）发送出去。模型输出可能不准确，插件不额外校验事实正确性。
+5. 简介由当前默认模型生成；模型提供方可能位于远端，点击生成即把首个 + 最近 4 个用户回合与对应最后助手回复的文本片段（自动过滤系统注入，每条 ≤4000 码点）发送出去。模型输出可能不准确，插件不额外校验事实正确性；生成目标为 150–200 字纯文本，仍可能因模型输出异常而偏离。
 6. 导出的 JSON 含会话 ID、标签、简介与回收站条目，不是脱敏文件；分享前应自行检查。
 
 ## 8. 失败模式总表
@@ -334,8 +334,8 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 
 | 文件 | 主要覆盖 |
 |---|---|
-| `test/store.test.ts`（32） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、忽略 / 丢弃旧版 `pinDisabled`、关闭 / 重开 |
-| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十个方法（且不暴露 `setPinDisabled`）、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 20 条消息摘要生成（关闭思考、1200 tokens）、导入合并 / 替换、回收站删除、兼容区间内接受旧 Client / 区间外拒绝、`getState().api` / `recovery`、旧版 `pinDisabled` 忽略 |
+| `test/store.test.ts`（33） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、生成简介的纯文本清理与按句截断、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、忽略 / 丢弃旧版 `pinDisabled`、关闭 / 重开 |
+| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十个方法（且不暴露 `setPinDisabled`）、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、真实对话选材（首个 + 最近 4 个用户回合、过滤注入与工具结果）、关闭思考 / 500 tokens 摘要生成、导入合并 / 替换、回收站删除、兼容区间内接受旧 Client / 区间外拒绝、`getState().api` / `recovery`、旧版 `pinDisabled` 忽略 |
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态、旧版 `pinDisabled` 不进入快照 / 导出 |
 | `test/client-apply.test.ts`（29） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手（含 api 4 旧 Host 与协商版本发送）、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、长简介折叠 / 展开、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |

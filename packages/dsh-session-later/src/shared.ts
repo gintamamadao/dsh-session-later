@@ -43,12 +43,14 @@ export const MAX_LATER_SESSIONS = 10_000
 export const MAX_TAGS_PER_SESSION = 5
 export const MAX_TAG_LENGTH = 24
 export const MAX_SUMMARY_LENGTH = 2000
-/** Number of leading owner/assistant messages read for a summary. */
-export const SUMMARY_MESSAGE_COUNT = 20
+/** Recent user turns included alongside the first turn for context. */
+export const SUMMARY_RECENT_TURNS = 4
 /** Per-message code-point cap before the excerpt leaves the Host. */
 export const SUMMARY_MESSAGE_CHARS = 4000
 /** Output-token budget for one generated summary. */
-export const SUMMARY_OUTPUT_MAX_TOKENS = 1200
+export const SUMMARY_OUTPUT_MAX_TOKENS = 500
+/** Safety cap for a generated summary; longer output is cut at a sentence boundary. */
+export const SUMMARY_GENERATED_MAX_CHARS = 500
 /** Summaries longer than this show a collapsed preview with an expand control. */
 export const SUMMARY_PREVIEW_CHARS = 120
 /** Client-side guard for imported JSON files. */
@@ -162,8 +164,25 @@ export function normalizeSummaryText(raw: unknown): string {
  * whitespace and truncate to the documented limit. May return an empty string.
  */
 export function sanitizeSummaryDraft(raw: string): string {
-  const cleaned = raw.normalize('NFC').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()
-  return Array.from(cleaned).slice(0, MAX_SUMMARY_LENGTH).join('').trim()
+  const cleaned = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^\s*#{1,6}\s*/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)、])\s+/gm, '')
+    .replace(/\*\*|__/g, '')
+    .replace(/^\s*(?:摘要|总结)\s*[:：]\s*/, '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const chars = Array.from(cleaned)
+  if (chars.length <= SUMMARY_GENERATED_MAX_CHARS) return cleaned
+  const limit = chars.slice(0, SUMMARY_GENERATED_MAX_CHARS)
+  const enders = new Set(['。', '！', '？', '!', '?', '；', ';'])
+  const floor = Math.floor(limit.length / 2)
+  for (let index = limit.length - 1; index >= floor; index -= 1) {
+    if (enders.has(limit[index])) return limit.slice(0, index + 1).join('').trim()
+  }
+  return limit.join('').trim()
 }
 
 /** Stored tags are trusted only after checking shape, limits and uniqueness. */
