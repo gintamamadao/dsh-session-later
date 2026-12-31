@@ -22,10 +22,12 @@ export const STORAGE_UNIT = 'session_later'
  * plugins reloaded with HMR keep working across compatible releases.
  *
  * DSH's typert-loader caches the generated `./typert` manifest per package for
- * the process lifetime, so adding / removing Remote methods or changing their
- * parameters still requires a full DSH restart. Keep the descriptor surface
- * stable; bump HOST_API_VERSION only when the Client starts depending on a
- * newer Host capability, and bump the minimums when old peers truly break.
+ * the process lifetime, so a Client that depends on newly added Remote methods
+ * or changed parameters needs a full DSH restart. Removing methods is safe for
+ * hot updates only when the new Client no longer calls them. Keep the
+ * descriptor surface stable; bump HOST_API_VERSION only when the Client starts
+ * depending on a newer Host capability, and bump the minimums when old peers
+ * truly break.
  */
 export const HOST_API_VERSION = 5
 /** Oldest Host API this Client build can still use (0.6.0 = 4). */
