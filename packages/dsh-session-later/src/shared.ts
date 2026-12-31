@@ -12,13 +12,27 @@ export const STORAGE_UNIT = 'session_later'
 
 /**
  * Runtime capability level of the Host Remote surface, carried as the
- * non-persisted `api` field of `getState` results. Bump it whenever the Client
- * starts depending on a newer Remote method or result shape. The Client's
- * namespace methods are installed from its own descriptors, so object shape
- * checks cannot detect an old Host; this handshake can.
+ * non-persisted `api` field of `getState` results.
+ *
+ * Compatibility is negotiated as a range, not exact equality: the wire
+ * `version` argument is the protocol level both sides agreed on. The Client
+ * sends `min(HOST_API_VERSION, host.api)` it observed in getState, and the Host
+ * accepts any level from `MIN_COMPATIBLE_CLIENT_API` through its own
+ * `HOST_API_VERSION`. This lets pages opened before an update and linked
+ * plugins reloaded with HMR keep working across compatible releases.
+ *
+ * DSH's typert-loader caches the generated `./typert` manifest per package for
+ * the process lifetime, so adding / removing Remote methods or changing their
+ * parameters still requires a full DSH restart. Keep the descriptor surface
+ * stable; bump HOST_API_VERSION only when the Client starts depending on a
+ * newer Host capability, and bump the minimums when old peers truly break.
  */
 export const HOST_API_VERSION = 5
-/** Returned by Host write methods when the caller's client build is older than this Host. */
+/** Oldest Host API this Client build can still use (0.6.0 = 4). */
+export const MIN_COMPATIBLE_HOST_API = 4
+/** Oldest client protocol version this Host still accepts. */
+export const MIN_COMPATIBLE_CLIENT_API = 4
+/** Returned by Host write methods when the caller's protocol version is outside the compatible range. */
 export const STALE_CLIENT_MESSAGE = '插件已更新，请刷新页面后再操作'
 
 /** Upper bound grows with the product; it exists only to reject corrupt data. */

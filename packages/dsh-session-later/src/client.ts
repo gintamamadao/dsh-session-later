@@ -14,6 +14,7 @@
 import React from 'react'
 import {
   HOST_API_VERSION,
+  MIN_COMPATIBLE_HOST_API,
   PANEL_ID,
   PACKAGE_NAME,
   REMOTE_NAMESPACE,
@@ -54,25 +55,32 @@ function unwrap(result: any): unknown {
 
 function remoteApi(host: any, outdatedMessage: string): LaterApi {
   const call = async (method: string, ...args: unknown[]): Promise<unknown> => unwrap(await host[method](...args))
+  // Negotiated from getState: a compatible older Host may still enforce exact
+  // equality on its own (older) API level, while a newer Host accepts our
+  // older level. getState always runs before any write, so this is set first.
+  let protocolVersion = HOST_API_VERSION
   return {
     getState: async () => {
       const value = await call('getState')
       // The Client installs namespace methods from its own descriptors, so an
-      // old Host still looks callable. Its getState response lacks the runtime
-      // `api` marker that tells us the newer Remote methods are really served.
+      // old Host still looks callable. Its getState response carries the
+      // runtime `api` marker that tells us which protocol levels it serves.
       const api = value !== null && typeof value === 'object' ? (value as { api?: unknown }).api : undefined
-      if (typeof api !== 'number' || api < HOST_API_VERSION) throw new Error(outdatedMessage)
+      if (typeof api !== 'number' || !Number.isInteger(api) || api < MIN_COMPATIBLE_HOST_API) {
+        throw new Error(outdatedMessage)
+      }
+      protocolVersion = Math.min(HOST_API_VERSION, api)
       return value
     },
-    setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later, HOST_API_VERSION),
-    setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags, HOST_API_VERSION),
-    renameTag: (from: string, to: string) => call('renameTag', from, to, HOST_API_VERSION),
-    deleteTag: (tag: string) => call('deleteTag', tag, HOST_API_VERSION),
-    setSummary: (sessionId: string, summary: string) => call('setSummary', sessionId, summary, HOST_API_VERSION),
-    summarize: (sessionId: string) => call('summarize', sessionId, HOST_API_VERSION),
-    importState: (state: unknown, mode: 'merge' | 'replace' = 'merge') => call('importState', state, mode, HOST_API_VERSION),
-    deleteRemoved: (sessionId: string) => call('deleteRemoved', sessionId, HOST_API_VERSION),
-    clearRemoved: () => call('clearRemoved', HOST_API_VERSION),
+    setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later, protocolVersion),
+    setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags, protocolVersion),
+    renameTag: (from: string, to: string) => call('renameTag', from, to, protocolVersion),
+    deleteTag: (tag: string) => call('deleteTag', tag, protocolVersion),
+    setSummary: (sessionId: string, summary: string) => call('setSummary', sessionId, summary, protocolVersion),
+    summarize: (sessionId: string) => call('summarize', sessionId, protocolVersion),
+    importState: (state: unknown, mode: 'merge' | 'replace' = 'merge') => call('importState', state, mode, protocolVersion),
+    deleteRemoved: (sessionId: string) => call('deleteRemoved', sessionId, protocolVersion),
+    clearRemoved: () => call('clearRemoved', protocolVersion),
   }
 }
 

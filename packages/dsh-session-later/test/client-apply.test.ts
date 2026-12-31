@@ -29,7 +29,7 @@ async function loadBundle() {
 }
 
 function createHarness(initialItems: Array<{ sessionId: string; markedAt: number; tags?: string[]; summary?: string }>, options: {
-  archived?: string[]; neverAttachRemote?: boolean;
+  archived?: string[]; neverAttachRemote?: boolean; hostApi?: number;
   removed?: Array<{ sessionId: string; markedAt: number; tags?: string[]; summary?: string; removedAt: number }>;
   recovery?: { skipped: number; backup?: string };
 } = {}) {
@@ -47,7 +47,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
         ok: true,
         value: {
           ...structuredClone(hostState),
-          api: 5,
+          api: options.hostApi ?? 5,
           ...(options.recovery !== undefined ? { recovery: options.recovery } : {}),
         },
       }
@@ -456,6 +456,29 @@ describe('built Client bundle against a DSH-shaped context', () => {
 
     await harness.disposeAll()
     expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
+  })
+
+  it('accepts a compatible older Host and sends the protocol level that Host advertises', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { hostApi: 4 })
+    const sentVersions: unknown[] = []
+    const originalSetLater = harness.host.setLater.bind(harness.host)
+    harness.host.setLater = async (...args: any[]) => {
+      sentVersions.push(args[2])
+      return originalSetLater(...args)
+    }
+    await exports.apply(harness.ctx)
+    const panel = harness.slots.get('main|session-later')!
+    const html = renderToStaticMarkup(panel.render({ ...harness.standardProps }))
+    expect(html).toContain('还没有稍后的会话')
+
+    const toggle = harness.menus.get('session-later.toggle')
+    const actions = await toggle.resolve({ sessionId: 's1' }, new AbortController().signal)
+    expect(actions.map((action: any) => action.label)).toEqual(['标记为稍后'])
+    await actions[0].run()
+    expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1'])
+    expect(sentVersions).toEqual([4])
+    await harness.disposeAll()
   })
 
   it('does not crash the panel while the Host refuses to answer', async () => {

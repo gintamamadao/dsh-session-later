@@ -18,7 +18,7 @@
     - 会话菜单 `contextMenus.register({ id: 'session-later.toggle', target: 'session', order: 170 })`
     - 置顶图标占位器 `sidebar.workspaces.session.row.action#pin`（id `pin`，order 200，`priority: -1`，固定注册、无条件渲染 `null`；只隐藏行内置顶图标，不改变置顶状态）
   - **多窗口**：`BroadcastChannel('dsh-session-later:sessionLater')`，只发 `'changed'`。
-  - **握手与写保护**：`HOST_API_VERSION = 5`（`src/shared.ts`）；`getState` 附带运行时 `api` 字段与可选 `recovery: { skipped, backup? }`；所有写方法与 `summarize` 必须携带与 Host 相同的 `clientVersion`，否则 Host 拒绝并返回「插件已更新，请刷新页面后再操作」；新增 / 移除 Remote、增加或修改参数、依赖新结果形状时 bump（移除或改参数后需完全重启 DSH 刷新 Typert 描述符缓存）。
+  - **握手与写保护（协商区间）**：`HOST_API_VERSION = 5`、`MIN_COMPATIBLE_HOST_API = 4`、`MIN_COMPATIBLE_CLIENT_API = 4`（`src/shared.ts`）；`getState` 附带运行时 `api` 字段与可选 `recovery: { skipped, backup? }`；所有写方法与 `summarize` 携带 `clientVersion`，Client 发送 `min(HOST_API_VERSION, host.api)`，Host 接受 `[MIN_COMPATIBLE_CLIENT_API, HOST_API_VERSION]` 内的整数，区间外 / 缺失才拒绝并返回「插件已更新，请刷新页面后再操作」。不要恢复精确相等校验。
 
 ## 维护边界
 
@@ -38,7 +38,8 @@
   - `setTags` / `setSummary` 拒绝未标记（活跃）会话；移出时标签 / 简介随条目进入 `removed` 保留 30 天，重新标记恢复，到期自动清理；`renameTag` / `deleteTag` 在 Host 一次提交内对活跃与 `removed` 条目全局原子执行（大小写不敏感、重名合并、源不存在 no-op）。
   - 批量加标签 / 批量移出由客户端逐条调用 `setTags` / `setLater`；批量加标签前必须做 5 个上限预检，超限整批不执行。
 - **Host 只暴露上述 10 个 Remote 方法**，持久化只用单元 `session_later`（局部恢复备份用同后端的 `session_later_backup_*` 单元）；未知版本 / 顶层结构损坏时拒绝启动并保持原文件不动，已知版本局部损坏按「数据恢复与备份」处理。
-- **Host 版本握手**：不要靠检查 `remote.sessionLater` 上是否有某方法识别旧 Host（Client 自己的 descriptor 会安装全部方法）；由 `remoteApi.getState` 校验 `getState.api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态；Host 重载后重试 / focus 刷新自愈。`summarize` 由 Host 侧通过可选服务 `sessionQuery` / `sessions` / `llm` / `agentDefaultModel` 完成；这些服务缺失或调用失败时返回 RPC 错误，不写简介。
+- **Host 版本握手**：不要靠检查 `remote.sessionLater` 上是否有某方法识别旧 Host（Client 自己的 descriptor 会安装全部方法）；由 `remoteApi.getState` 校验 `getState.api` 为整数且 `>= MIN_COMPATIBLE_HOST_API`（不是 `>= HOST_API_VERSION`），否则抛 `hostOutdated`，`refresh()` 进入错误态；Host 重载后重试 / focus 刷新自愈。`summarize` 由 Host 侧通过可选服务 `sessionQuery` / `sessions` / `llm` / `agentDefaultModel` 完成；这些服务缺失或调用失败时返回 RPC 错误，不写简介。
+- **热更新友好（避免动辄重启 DSH）**：DSH `typert-loader` 按包名缓存 `./typert` manifest 直到进程结束，因此**不要改变 Remote 方法集合、参数或结果形状来发布普通功能 / 修复**；优先用现有 10 个方法、Host 内部实现、Client UI 与兼容的 `getState` 字段完成。仅改变 Host 实现 / Client 逻辑且 manifest 形状不变时，DSH HMR 可替换模块而无需重启；若必须改契约，按发布流程明确告知需一次完整重启。`summarize` 固定 `reasoningEffort: 'off'` + `maxTokens: 200`，不要让推理模型把额度耗在思考上。
 - **客户端健壮性**：
   - Remote 永不挂载时，`namespaceFiber.await()` 后检测 `remoteAttached` 并 `fail`，不能停在 loading。
   - `refresh()` 成功清除 `lastError`；`sessions.phase !== 'ready'` 视为未知、不标失效；`phase === 'error'` 且为空时不显示空态 / 加载文案。

@@ -4,6 +4,7 @@ import { SessionLaterStore } from './store.js'
 import { generateSummary } from './summarize.js'
 import {
   HOST_API_VERSION,
+  MIN_COMPATIBLE_CLIENT_API,
   REMOTE_NAMESPACE,
   STALE_CLIENT_MESSAGE,
   type LaterRecovery,
@@ -56,7 +57,10 @@ export class SessionLaterService extends TypertRemoteService {
   }
 
   private assertClientVersion(clientVersion: unknown): void {
-    if (clientVersion !== HOST_API_VERSION) throw new Error(STALE_CLIENT_MESSAGE)
+    if (typeof clientVersion !== 'number' || !Number.isInteger(clientVersion)
+      || clientVersion < MIN_COMPATIBLE_CLIENT_API || clientVersion > HOST_API_VERSION) {
+      throw new Error(STALE_CLIENT_MESSAGE)
+    }
   }
 
   async setLater(sessionId: string, later: boolean, clientVersion: number): Promise<LaterState> {

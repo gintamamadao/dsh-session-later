@@ -82,7 +82,7 @@ interface LaterState {
 9. **资源可释放**：插槽、菜单、Remote 挂载、locale、监听器、定时器与 `BroadcastChannel` 随 fiber 释放；同一页面可重复 `apply`。
 10. **导入有合并 / 替换两种模式**：`importState(raw, mode)` 先按 `normalizeState` 校验传入的导出状态并清理过期 `removed`；`merge`（默认）只新增本机 `items` / `removed` 中都不存在的 `sessionId`，已有条目保留；`replace` 用导入的活跃 / 移出条目整体替换（同样受 10000 上限约束）；两种模式都忽略旧版导入状态里的 `pinDisabled` 字段。
 11. **简介只读会话表面**：`summarize(sessionId)` 仅对活跃标记会话可用；通过 `sessionQuery.readSurface`（失败时回退到实时 `sessions.get(id).deriveMessages()`）读取并只保留 `user/message`、`assistant/message` 的 text block，取前 6 条、每条截断 1200 码点；不写会话日志。模型调用 60 秒超时、`maxTokens: 200`，并显式传 `reasoningEffort: 'off'` 关闭思考（不沿用默认模型的 High，避免思考占满输出额度导致没有可见正文）；生成结果经 `sanitizeSummaryDraft` 清洗 / 截断到 300 码点后由 Client 调用 `setSummary` 写入；也可由用户手动编辑或清除简介。
-12. **旧客户端禁止写入**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`，Host 要求它等于 `HOST_API_VERSION`（当前 5），否则抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」；新增 Remote 或参数 / 结果形状变化时 bump `HOST_API_VERSION` 并同步 Host / Client descriptor。
+12. **兼容区间协商，不要求版本相等**：所有写操作与 `summarize` 的最后一个参数为 `clientVersion`。Client 在 `getState` 读到 Host 的 `api` 后取 `min(HOST_API_VERSION, api)` 作为协商版本；Host 接受 `MIN_COMPATIBLE_CLIENT_API`（4）到 `HOST_API_VERSION`（5）的整数，区间外或缺失时抛 `STALE_CLIENT_MESSAGE`「插件已更新，请刷新页面后再操作」。当前 Host 0.6+（api ≥ 4）与 Client 0.8 在共同方法上可互相工作；旧页面不会因为 Host 升了一个兼容版本就被整体拒绝写入。
 13. **回收站可提前清理**：`deleteRemoved(id)` 永久删除单条，`clearRemoved()` 清空全部；`pruneExpired()` 在 Host 启动后每小时运行，加上打开 / 写入时的 `pruneRemoved` 共同执行 30 天保留期。
 
 ### 3.3 校验边界（`normalizeState`）
@@ -115,7 +115,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
   - `deleteRemoved(id)` / `clearRemoved()`：仅改 `removed`，不触碰活跃条目；对不存在的 id 是 no-op。
   - `pruneExpired()`：由 Host 每小时调用，等价于以当前时间执行一次空操作提交，仅清理过期的 `removed`。
   - `summarize(sessionId)`：见 §3.2 第 11 条；调用 `sessionQuery.readSurface` / 回退 `sessions.get().deriveMessages()`，读取 `agentDefaultModel.currentSelection()` 与 `ctx.llm.prepareCall/stream`（`reasoningEffort: 'off'` 关闭思考）；任何读取 / 模型错误经 RPC 返回 `ok:false`。
-  - 写方法与 `summarize` 均先校验 `clientVersion === HOST_API_VERSION`（§3.2 第 12 条）；不匹配时不触碰存储。
+  - 写方法与 `summarize` 均先校验 `clientVersion` 为 `[MIN_COMPATIBLE_CLIENT_API, HOST_API_VERSION]` 内的整数（§3.2 第 12 条）；区间外 / 缺失时不触碰存储。
   - 错误语义：未知版本 / 顶层结构损坏 → Host 不激活；已知版本局部损坏 → 备份 + 部分恢复（§3.2 第 7 条）；写盘失败 → RPC `ok:false`，内存保持旧值；参数非法 / 超限 → 拒绝且不写盘。
 
 ## 5. Remote 协议
@@ -123,14 +123,14 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 - 命名空间 `sessionLater`；10 个端点：`sessionLater/getState`、`setLater`、`setTags`、`renameTag`、`deleteTag`、`setSummary`、`summarize`、`importState`、`deleteRemoved`、`clearRemoved`。
 - Host：`src/typert.ts` 导出 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、10 个 invocation），`exports['./typert']` 暴露。
 - Client：`ctx.remote.$mount({ package, descriptors })` 后 `ctx.plugin({ inject: ['remote.sessionLater'], apply })` 等待服务；返回 `{ ok: true, value }` / `{ ok: false, error }`，`unwrap` 转为异常。
-- 参数：`sessionId`/`from`/`to`/`tag` 为非空字符串，`later` 为布尔，`tags` 为最多 100 项原始字符串数组（Host 去重后 ≤5），`summary` 为长度 ≤300 的字符串（空串清除），`importState.state` 为 `LaterState` 形状（`normalizeState` 校验），`importState.mode` 为 `'merge' | 'replace'`；所有写方法与 `summarize` 末尾都必须带正整数 `version`（Client 传 `HOST_API_VERSION`）。
-- **Host 版本握手（`HOST_API_VERSION = 5`）**：
+- 参数：`sessionId`/`from`/`to`/`tag` 为非空字符串，`later` 为布尔，`tags` 为最多 100 项原始字符串数组（Host 去重后 ≤5），`summary` 为长度 ≤300 的字符串（空串清除），`importState.state` 为 `LaterState` 形状（`normalizeState` 校验），`importState.mode` 为 `'merge' | 'replace'`；所有写方法与 `summarize` 末尾都必须带整数 `version`（Client 传与 Host 协商得到的协议级别 `min(HOST_API_VERSION, host.api)`）。
+- **Host 版本握手（`HOST_API_VERSION = 5`，兼容下限 4）**：
   - DSH 的 `remote.sessionLater` 方法表由 Client 自己的 descriptor 安装，旧 Host 对象上也有新方法名，因此不能用“方法是否存在”识别旧 Host。
-  - Host 的 `getState()` 返回 `{ ...LaterState, api: HOST_API_VERSION, recovery?: { skipped, backup? } }`（运行时字段，不落盘）；Client `remoteApi.getState` 要求 `typeof api === 'number' && api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态并提示重载插件。
-  - 写保护是双向的：旧 Client 的 `getState` 握手会因 `api` 过低而进入错误态；旧 Client 若仍尝试写入（未带 `clientVersion` 或版本过低），Host 的方法会拒绝并返回「插件已更新，请刷新页面后再操作」。
-  - Host 重载后「重试」/ focus 刷新自愈。新增 / 移除 Remote、增加或修改参数、依赖新结果形状时 bump `HOST_API_VERSION`；旧 Client 会被拒绝写入，刷新页面即可恢复。
-- **Host 重载**：新增 Remote 方法后仅热重载 Client 会 404；需重载 Host 插件（`plugin_manager set_plugin` 重新启用同一条目）或重启 DSH。
-- **Typert 描述符缓存（实机确认）**：DSH 的 `typert-loader` 每个进程只 import 一次 `./typert` 并缓存 manifest；`plugin_manager set_plugin` 重启用同一包时仍复用旧 descriptor。因此**新增 / 移除 Remote、增加 / 修改参数或结果形状后必须完全退出并重开 DSH**，只重载 Host 插件不够；否则新 Client 的调用会被 gateway 以 `unexpected "field"` / 找不到方法拒绝（`getState` 的 `api` 握手仍可能先成功，因为 Host 服务代码已更新）。文档与升级清单已同步此约束。
+  - Host 的 `getState()` 返回 `{ ...LaterState, api: HOST_API_VERSION, recovery?: { skipped, backup? } }`（运行时字段，不落盘）；Client `remoteApi.getState` 要求 `api` 是整数且 `>= MIN_COMPATIBLE_HOST_API`（4），否则抛 `hostOutdated`，`refresh()` 进入错误态并提示重载插件。接受后取 `min(HOST_API_VERSION, api)` 作为后续写调用与 `summarize` 的协议版本。
+  - 写保护是双向但按区间：旧页面（0.6+，wire version 4）写新 Host 仍被接受；新 Client 写旧 Host 时按旧 Host 的 `api` 发送，兼容旧 Host 的相等校验。只有低于兼容下限、高于当前 Host 或缺少 `clientVersion` 的调用才被拒绝并提示刷新。
+  - Host 重载后「重试」/ focus 刷新自愈。`MIN_COMPATIBLE_HOST_API` / `MIN_COMPATIBLE_CLIENT_API` 只在真正放弃旧协议（缺少当前 Client 所需的方法 / 参数不兼容）时上调；普通的可选功能变化靠 `api` 能力判断，不再把整个面板拒之门外。
+- **热更新友好策略**：保持 `./typert` 的 Remote 方法集合与参数形状稳定，是免重启更新的前提。Client 的 UI / 逻辑、Host 内部实现（含 `summarize` 参数、存储迁移）与 `getState` 的兼容读取都可以通过 DSH HMR 替换模块后生效；旧页面与新 Host 在兼容区间内继续工作。若未来必须新增 / 移除 Remote 方法或修改参数，需要一次完整 DSH 重启；DSH 不支持由插件失效进程内的清单缓存。
+- **Typert 描述符缓存（实机确认）**：DSH 的 `typert-loader` 每个进程只 import 一次 `./typert` 并按包名缓存 manifest（决议与导出存在性永不过期）；`plugin_manager set_plugin` / HMR 重新启用同一包时复用旧 descriptor，但会替换变更的 Host 模块。因此**新增方法、改变已有方法的参数 / 结果形状，或移除仍在被调用的方法后必须完全退出并重开 DSH**，只重载插件不够；否则新 Client 的调用会被 gateway 以 `unexpected "field"` / 找不到方法拒绝。相反，只做实现 / UI 更新，或移除新 Client 不再调用的旧方法时，可以走 HMR：删掉的旧方法即使仍在旧清单里，新 Client 不再调用即可（旧页面若仍调用它，那一个动作会失败，刷新页面即可）；保留的 10 个方法在新旧 manifest 中都存在时可直接工作。文档与升级清单已同步此约束。
 
 ## 6. Client 设计
 
@@ -231,7 +231,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 **残余风险**
 
 1. 行内置顶图标隐藏依赖插槽 priority 规则（半公开契约）与原生 `pin` 的 id / order；DSH 调整后可能失效。失效时只 `console.warn`、置顶图标照常显示，不影响其它功能。
-2. 同一 Host 混用旧版窗口：旧客户端的写入（缺少 `clientVersion` 或低于 `HOST_API_VERSION`）会被 Host 拒绝并提示刷新页面；不会静默丢失 `tags`、`summary`、`removed`，但旧窗口读取会在握手阶段提示 Host 版本过旧。
+2. 同一 Host 混用旧版窗口：0.6+ 的旧 Client（wire version 4）可继续读写兼容方法；只有低于兼容下限、高于 Host 当前协议或缺少 `clientVersion` 的页面才会被拒绝并提示刷新。不再因为 Host 升了一个兼容版本就整体失效。
 3. 上限 10000 条；视图层基准（Node，10000 条）：`buildRows` ~1.8ms、`collectTags` ~1.6ms、单次 `filterRows` ~0.2–1.8ms，不含 React 渲染；真实浏览器大列表、深色主题、极窄窗口未实机压测。
 4. 「最近移出」默认保留 30 天，期间被移出的 `sessionId`、标签与简介仍留在本机存储与导出文件中；需要彻底清除时应在到期前删除该 KV 文件或等待自动清理。
 5. 简介由当前默认模型生成；模型提供方可能位于远端，点击生成即把前 6 条用户 / 助手消息的文本片段（每条 ≤1200 码点）发送出去。模型输出可能不准确，插件不额外校验事实正确性。
@@ -246,7 +246,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 | 数据版本未知 / 顶层结构不可识别 | Host 不激活、原文件不动；客户端错误态无空态文案 |
 | 简介生成中 / 失败 | 该行按钮禁用显示「正在生成简介…」，不阻塞其它操作；失败保留旧简介并提示原因；清空 / 移除期间完成的生成若无法落盘则提示失败 |
 | 模型不可用 / 会话无文本内容 / 未标记会话 | `summarize` 返回错误，客户端不写简介、保留旧值 |
-| 旧客户端写入 / 调用 `summarize` | Host 校验 `clientVersion !== HOST_API_VERSION` 后拒绝并提示刷新页面，不写存储 |
+| 旧 / 新客户端版本不一致但仍在兼容区间 | 继续工作；Client 按 `min(HOST_API_VERSION, host.api)` 发送，Host 接受 `[MIN_COMPATIBLE_CLIENT_API, HOST_API_VERSION]`。低于下限、高于 Host 或缺失 `clientVersion` 才拒绝并提示刷新，不写存储 |
 | 导入预览后取消 / 非法文件 / 超过 5 MB | 不调用 Host；非法 JSON / 未知版本 / 超限由客户端先拒绝并提示，状态不变 |
 | 导入替换 | 二次确认后以导入状态替换活跃与最近移出条目（忽略旧版导入的 `pinDisabled` 字段）；失败保持旧状态 |
 | 软删除过期 | Host 在打开与每次写入时按 30 天清理；客户端刷新后不再显示；清理不产生用户提示 |
@@ -324,9 +324,9 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 
 演进规则：
 
-- **version 1 内可加 / 移除可选字段**（如 `tags`、`summary`、`removed`）：旧数据缺字段可读；有值才写入；移除字段（如 0.8.0 的 `pinDisabled`）时旧数据读取忽略该字段、下次写入丢弃，所有读取方容忍缺失。写操作与 `summarize` 必须携带 `clientVersion`，Host 拒绝旧客户端的写入（见 §5），升级后刷新所有窗口即可。
+- **version 1 内可加 / 移除可选字段**（如 `tags`、`summary`、`removed`）：旧数据缺字段可读；有值才写入；移除字段（如 0.8.0 的 `pinDisabled`）时旧数据读取忽略该字段、下次写入丢弃，所有读取方容忍缺失。写操作与 `summarize` 携带协商后的 `clientVersion`；Host 接受兼容区间（见 §5），旧页面可继续使用，无需因为兼容性变化立即重启。
 - **破坏性变更**：bump `LaterState.version`，在 `store.open` 做显式迁移或保持旧字段兼容；同步 `shared.ts`、`typert.ts`、Client schema、`store.ts`、测试与本文。
-- **新增 / 移除 Remote 方法**：同步更新 `index.ts`、`typert.ts`、`shared.ts`（bump `HOST_API_VERSION`）、`client.ts`（descriptors / `remoteApi`）、`later-client-store.ts`、Host 与 client-apply 测试、升级清单；发布后必须完全退出并重开 DSH（见 §5 的 Typert 缓存说明）。
+- **Remote 契约变化**：优先不改方法集合 / 参数；确需新增方法、改变参数 / 结果形状或移除仍在被调用的方法时，同步更新 `index.ts`、`typert.ts`、`shared.ts`（按需 bump `HOST_API_VERSION` 与兼容下限）、`client.ts`（descriptors / `remoteApi`）、`later-client-store.ts`、Host 与 client-apply 测试、升级清单；发布后必须完全退出并重开 DSH（见 §5 的 Typert 缓存说明）。仅 Host 实现 / Client UI 更新、或移除新 Client 不再调用的方法不需要重启。
 - **DSH 升级**：先核对依赖契约，再跑全量测试与实机回归，通过后才更新 `engines.dsh` 与精确依赖版本。
 - **混用版本**：Host 写入串行、操作是增量（`setLater`/`setTags` 等基于 Host 当前状态），后写者覆盖；客户端以 Host 返回为准，`BroadcastChannel` + focus 收敛。不要长期共存不同版本的窗口。
 
@@ -335,10 +335,10 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`api`；旧版 `pinDisabled
 | 文件 | 主要覆盖 |
 |---|---|
 | `test/store.test.ts`（32） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、忽略 / 丢弃旧版 `pinDisabled`、关闭 / 重开 |
-| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十个方法（且不暴露 `setPinDisabled`）、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery`、旧版 `pinDisabled` 忽略 |
+| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十个方法（且不暴露 `setPinDisabled`）、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成（关闭思考）、导入合并 / 替换、回收站删除、兼容区间内接受旧 Client / 区间外拒绝、`getState().api` / `recovery`、旧版 `pinDisabled` 忽略 |
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态、旧版 `pinDisabled` 不进入快照 / 导出 |
-| `test/client-apply.test.ts`（27） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |
+| `test/client-apply.test.ts`（28） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手（含 api 4 旧 Host 与协商版本发送）、locale 回退、固定隐藏行内置顶图标（Host 不可用时也隐藏、卸载恢复）、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、>5 MB 拒绝、Client/Host descriptor 一致性 |
 | `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、10 个 descriptor（不含 `setPinDisabled`）、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。

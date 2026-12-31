@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { apply } from '../src/index.js'
-import { HOST_API_VERSION } from '../src/shared.js'
+import { HOST_API_VERSION, MIN_COMPATIBLE_CLIENT_API } from '../src/shared.js'
 
 const V = HOST_API_VERSION
 
@@ -272,17 +272,25 @@ describe('Host service in a real Cordis context', () => {
     await settle()
   })
 
-  it('rejects writes from a stale or unversioned client without touching storage', async () => {
+  it('accepts clients across the compatible protocol range and rejects stale or newer-unversioned ones', async () => {
     const host = createHost()
     const fiber = host.ctx.plugin({ name: 'host-test-stale-client', apply })
     await settle()
     const service = host.ctx.get('sessionLater') as any
-    await expect(service.setLater('s', true, V - 1)).rejects.toThrow('插件已更新')
+    // A compatible older page (e.g. 0.6/0.7 wire version 4) keeps working.
+    expect(await service.setLater('s', true, V - 1)).toMatchObject({ items: [{ sessionId: 's' }] })
+    expect(await service.setSummary('s', '兼容摘要', V - 1)).toMatchObject({
+      items: [{ sessionId: 's', summary: '兼容摘要' }],
+    })
+    expect(await service.setLater('s', false, V - 1)).toMatchObject({ items: [], removed: [expect.objectContaining({ sessionId: 's' })] })
+    const beforeStale = host.read()
     await expect(service.setLater('s', true, undefined)).rejects.toThrow('插件已更新')
-    await expect(service.setSummary('s', 'x', V - 1)).rejects.toThrow('插件已更新')
-    await expect(service.importState({ version: 1, items: [] }, 'merge', V - 1)).rejects.toThrow('插件已更新')
-    expect(host.read()).toBeNull()
-    expect(service.getState().items).toEqual([])
+    await expect(service.setLater('s', true, MIN_COMPATIBLE_CLIENT_API - 1)).rejects.toThrow('插件已更新')
+    await expect(service.setLater('s', true, V + 1)).rejects.toThrow('插件已更新')
+    await expect(service.setLater('s', true, 4.5)).rejects.toThrow('插件已更新')
+    await expect(service.setSummary('s', 'x', V + 1)).rejects.toThrow('插件已更新')
+    await expect(service.importState({ version: 1, items: [] }, 'merge', V + 1)).rejects.toThrow('插件已更新')
+    expect(host.read()).toEqual(beforeStale)
     await fiber.dispose()
     await settle()
   })
