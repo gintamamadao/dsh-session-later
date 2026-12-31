@@ -143,11 +143,16 @@ pnpm test
 - [ ] `src/client.ts` 的 `inject` 为 `['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`remote.workspace` 为可选依赖（不进 `inject`）
 - [ ] `ctx.uiWorkspace.openSession(sessionId)` 可打开会话；`ctx.workspaces.list.getSnapshot().pinnedSessionIds` 与 `.subscribe(listener)` 仍可用
 - [ ] Slot 名称、owner props（`sessionId`/`displayTitle`/`size`/`active`/`wide`）与 list 规则（同 id 同 priority 抛错、最低 priority 渲染）未变；原生 `pin` 仍为 `order 200, priority 0`
-- [ ] 标准 hooks：`useSessions`（`phase` + `byId`，`displayTitle` 必有，仅 `phase === 'ready'` 判失效）、`useWorkspaces`（`items` / `archivedSessionIds` / `pinnedSessionIds`）、`useSessionStatus`（`Map`，`pendingInteraction` 为对象或 `undefined`）
+- [ ] 标准 hooks 形状不变：
+  - `useSessions`：`phase` + `byId`；`displayTitle` 必有；仅 `phase === 'ready'` 判失效
+  - `useWorkspaces`：`items` / `archivedSessionIds` / `pinnedSessionIds`
+  - `useSessionStatus`：`Map`；`pendingInteraction` 为对象或 `undefined`
 - [ ] `ctx.plugin({ inject: ['remote.sessionLater'] })` 在服务永不出现时 `fiber.await()` 仍 settle；否则 `remoteAttached` 检测需改为超时 / 探测
 - [ ] `contextMenus.register` / `notify` 形状不变；原生 `session.pin` 仍无法由第三方移除（若未来提供官方 API，改用隐藏并删除限制说明）
 - [ ] `locale.register`（重复抛错、返回 disposer）、`bind`、`getLocale()/getSnapshot().active` 形状不变
-- [ ] `remote.$mount` 接受 `{ package, descriptors }`；6 个描述符 id 为 `sessionLater/getState|setLater|setPinDisabled|setTags|renameTag|deleteTag`；`getState` 返回 `{ ...LaterState, api: 2 }`；客户端校验 `api >= HOST_API_VERSION`
+- [ ] `remote.$mount` 接受 `{ package, descriptors }`：
+  - 6 个描述符 id 为 `sessionLater/getState|setLater|setPinDisabled|setTags|renameTag|deleteTag`
+  - `getState` 返回 `{ ...LaterState, api: 2 }`；客户端校验 `api >= HOST_API_VERSION`
 - [ ] Host：`exports['./typert']` 的 `TYPERT` 有 6 个 invocation；`SessionLaterService` 继承 `TypertRemoteService` 并注册 `Remote` 标记；`static inject = ['storage', 'storage.backend.json', 'typert']`
 - [ ] 存储：`kv.open({ name:'session_later', version:1, tables:[], hasGlobal:true })`、`loadAll()`、`setGlobal()`、`close()` 可用；状态模型 `version:1`、可选 `tags`/`pinDisabled`
 - [ ] 依赖精确版本与 DSH 匹配（`cordis@4.3.0`、`dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`）；React 仍是 Client 唯一 external；`package.json` 的 `exports` / `dsh.bundle.patch` / `dsh.client` 字段仍被识别

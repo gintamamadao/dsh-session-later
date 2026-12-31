@@ -7,28 +7,53 @@
 - 仅发布 `packages/dsh-session-later/`；根目录只负责依赖、构建、测试与市场条目。
 - npm 包名 `dsh-session-later`；显示名「稍后 / Later」；定位为**手动「稍后」清单**，不做定时 snooze。
 - 以下标识属兼容契约，改名需迁移方案：
-  - 包名 / Cordis patch 行 id / locale 命名空间：`dsh-session-later` / `sessionLater` / `sessionLater`（热重载冲突时可用私有命名空间 `sessionLater.<rev>`）。
-  - Host 服务 key 与 Remote 命名空间：`sessionLater`；6 个方法：`getState`、`setLater`、`setPinDisabled`、`setTags`、`renameTag`、`deleteTag`。
-  - JSON KV 单元 `session_later`，`version: 1`，`hasGlobal: true`；状态 `{ version: 1, items: [{ sessionId, markedAt, tags?: string[] }], pinDisabled?: true }`（`tags`、`pinDisabled` 仅在非空 / 开启时写入）；文件 `<DSH_HOME>/storages/session_later.json`。
-  - 插槽：行内书签 `sidebar.workspaces.session.row.action#session-later`（order 150）；行尾徽标 `sidebar.session.row.trailing#session-later-marker`（order 35）；入口 `sidebar.panellist#session-later`（order 5）与 `sidebar.panellist.trailing#session-later`；面板 `main#session-later`；菜单图标 `contextMenu.icon#session-later.bookmark`；菜单项 `contextMenus.register({ id: 'session-later.toggle', target: 'session', order: 170 })`；置顶占位器 `sidebar.workspaces.session.row.action#pin`（order 200，`priority: -1`，仅 `pinDisabled` 时注册，渲染 `null`）。
-  - 多窗口频道：`BroadcastChannel('dsh-session-later:sessionLater')`，只发 `'changed'`。
-  - `HOST_API_VERSION = 2`（`src/shared.ts`）：`getState` 结果附带运行时 `api` 字段用于 Host 握手；新增 Remote 或依赖新结果形状时 bump。
+  - **包 / 命名空间**：包名 `dsh-session-later`；Cordis patch 行 id `dsh-session-later`；locale 命名空间 `sessionLater`（热重载冲突时可用私有命名空间 `sessionLater.<rev>`）。
+  - **Host 服务 / Remote**：服务 key 与 Remote 命名空间 `sessionLater`；6 个方法 `getState`、`setLater`、`setPinDisabled`、`setTags`、`renameTag`、`deleteTag`。
+  - **存储**：JSON KV 单元 `session_later`，`version: 1`，`hasGlobal: true`；状态 `{ version: 1, items: [{ sessionId, markedAt, tags?: string[] }], pinDisabled?: true }`（仅在非空 / 开启时写入）；文件 `<DSH_HOME>/storages/session_later.json`。
+  - **插槽**（id 或 key + order）：
+    - 行内书签 `sidebar.workspaces.session.row.action#session-later`（150）
+    - 行尾徽标 `sidebar.session.row.trailing#session-later-marker`（35）
+    - 入口 `sidebar.panellist#session-later`（5）与 `sidebar.panellist.trailing#session-later`
+    - 面板 `main#session-later`；菜单图标 `contextMenu.icon#session-later.bookmark`
+    - 会话菜单 `contextMenus.register({ id: 'session-later.toggle', target: 'session', order: 170 })`
+    - 置顶占位器 `sidebar.workspaces.session.row.action#pin`（order 200，`priority: -1`，仅 `pinDisabled` 时注册，渲染 `null`）
+  - **多窗口**：`BroadcastChannel('dsh-session-later:sessionLater')`，只发 `'changed'`。
+  - **握手**：`HOST_API_VERSION = 2`（`src/shared.ts`）；`getState` 附带运行时 `api` 字段；新增 Remote 或依赖新结果形状时 bump。
 
 ## 维护边界
 
 - **手动清单**：打开会话不清除标记，只有「移出稍后」才清除；归档 / 失效会话保留并标注，不是 bug。
 - **数据最小化**：只存 `sessionId`、`markedAt`、用户输入的 `tags` 与 `pinDisabled`；不保存标题、正文、路径、备注；不写会话日志，不读聊天历史。
-- **默认不动原生状态**：不调用 `pinSession` / `archiveSession` / `sessionStatus`，不改归档 / 未读。开关关闭时不调用 `unpinSession`；只有用户开启「关闭置顶功能」时，经官方 `remote.workspace.unpinSession({ sessionId })` 取消置顶并撤销新置顶。开关开启期间监听 `workspaces.list`；关闭只恢复行内置顶按钮，不恢复旧置顶。不要修改 `ctx.workspaces` / `ctx.remoteAccess` 或注入 CSS / DOM hack。
+- **默认不动原生状态**：
+  - 不调用 `pinSession` / `archiveSession` / `sessionStatus`，不改归档 / 未读；开关关闭时不调用 `unpinSession`。
+  - 仅开启「关闭置顶功能」时，经官方 `remote.workspace.unpinSession({ sessionId })` 取消置顶并撤销新置顶；开启期间监听 `workspaces.list`。
+  - 关闭开关只恢复行内置顶按钮，不恢复旧置顶；不要修改 `ctx.workspaces` / `ctx.remoteAccess` 或注入 CSS / DOM hack。
 - **原生菜单限制**：DSH 无公开 API 移除其它插件的会话菜单项，因此关闭置顶期间「置顶会话」仍显示，点击后由监听撤销；文档必须如实说明。
-- **标签规则**（`src/shared.ts`，各层不得另写一套）：每会话 ≤5 个、每个 1–24 个码点；`normalizeTagText`（NFC、trim、去开头 `#`/`＃`、合并空白、拒绝控制字符）；`normalizeTagList` 大小写不敏感去重、保留首次写法、限额；`normalizeStoredTags` 对非法 / 重复 / 超限数据按损坏拒绝。`setTags` 拒绝未标记会话；移出时标签随条目删除；`renameTag` / `deleteTag` 在 Host 一次提交内全局原子执行（大小写不敏感、重名合并、源不存在 no-op）。批量加标签 / 批量移出由客户端逐条调用 `setTags` / `setLater`，批量加标签前必须做 5 个上限预检、超限整批不执行。
+- **标签规则**（实现集中在 `src/shared.ts`，各层不得另写一套）：
+  - 每会话 ≤5 个，每个 1–24 个码点；`normalizeTagText` 做 NFC、trim、去开头 `#`/`＃`、合并空白、拒绝控制字符。
+  - `normalizeTagList` 大小写不敏感去重、保留首次写法、限额；`normalizeStoredTags` 对非法 / 重复 / 超限数据按损坏拒绝。
+  - `setTags` 拒绝未标记会话；移出时标签随条目删除；`renameTag` / `deleteTag` 在 Host 一次提交内全局原子执行（大小写不敏感、重名合并、源不存在 no-op）。
+  - 批量加标签 / 批量移出由客户端逐条调用 `setTags` / `setLater`；批量加标签前必须做 5 个上限预检，超限整批不执行。
 - **Host 只暴露上述 6 个 Remote 方法**，持久化只用单元 `session_later`；数据损坏或版本未知时拒绝启动并保持原文件不动。
 - **Host 版本握手**：不要靠检查 `remote.sessionLater` 上是否有某方法识别旧 Host（Client 自己的 descriptor 会安装全部方法）；由 `remoteApi.getState` 校验 `getState.api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态；Host 重载后重试 / focus 刷新自愈。
-- **置顶协程**：`activePinned` 过滤自身 unpin 产生的快照通知，只对新增置顶回扫 / 提示；`failedInPass` 让同轮失败项不立即重试、剩余项全失败即停；`pinGeneration` 在关闭 / 卸载时使在途协程失效；`readPinnedSessionIds()` 返回 `null` 表示未知而非空；同一轮无进展或 5 轮上限停止；占位器 / watcher 失败只提示一次 `pinPolicyUnavailable`。单个插槽注册失败只 warn，不中断其余注册。
-- **客户端健壮性**：Remote 永不挂载时 `namespaceFiber.await()` 后检测 `remoteAttached` 并 `fail`，不能停在 loading；`refresh()` 成功清除 `lastError`；`sessions.phase !== 'ready'` 视为未知、不标失效；locale 回退语言按 `getLocale()/getSnapshot().active`（`zh*` → 中文，否则英文）；`phase === 'error'` 且为空时不显示空态 / 加载文案；菜单在非 `ready` 时返回 disabled 项；`pending` 期间点击提示「正在更新…」；同一会话有在途写时 `setLater` / `setTags` 返回 `false` 并禁用控件；标签编辑需用 `compositionstart/end` + `isComposing` 保护中文输入法，Esc /「完成」后焦点回到标签按钮，行移除后编辑区自动收起。
+- **置顶协程**：
+  - `activePinned` 过滤自身 unpin 产生的快照通知，只对新增置顶回扫 / 提示；`failedInPass` 让同轮失败项不立即重试、剩余项全失败即停。
+  - `pinGeneration` 在关闭 / 卸载时使在途协程失效；`readPinnedSessionIds()` 返回 `null` 表示未知而非空；同一轮无进展或 5 轮上限停止；占位器 / watcher 失败只提示一次 `pinPolicyUnavailable`。
+  - 单个插槽注册失败只 warn，不中断其余注册。
+- **客户端健壮性**：
+  - Remote 永不挂载时，`namespaceFiber.await()` 后检测 `remoteAttached` 并 `fail`，不能停在 loading。
+  - `refresh()` 成功清除 `lastError`；`sessions.phase !== 'ready'` 视为未知、不标失效；`phase === 'error'` 且为空时不显示空态 / 加载文案。
+  - locale 回退语言按 `getLocale()/getSnapshot().active`（`zh*` → 中文，否则英文）；菜单在非 `ready` 时返回 disabled 项；`pending` 期间点击提示「正在更新…」。
+  - 同一会话有在途写时 `setLater` / `setTags` 返回 `false` 并禁用控件；标签编辑用 `compositionstart/end` + `isComposing` 保护中文输入法，Esc /「完成」后焦点回到标签按钮，行移除后编辑区自动收起。
 - **隐私与网络**：不发起网络请求、无遥测 / 上报 / 模型调用；跨窗口只用同源 `BroadcastChannel` 发 `'changed'`，状态以 Host 为准。
-- **DSH 集成面**：`inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；只用公开插槽、标准 hooks（`useSessions` / `useWorkspaces` / `useSessionStatus`）与官方 Remote；`remote.workspace` 为可选依赖（`ctx.get('remote.workspace') ?? ctx.remote.workspace`）。不 require `@deepseek-ai/dsh-*` 客户端包，不直接写宿主 DOM。
+- **DSH 集成面**：
+  - `inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`。
+  - 只用公开插槽、标准 hooks（`useSessions` / `useWorkspaces` / `useSessionStatus`）与官方 Remote；`remote.workspace` 为可选依赖（`ctx.get('remote.workspace') ?? ctx.remote.workspace`）。
+  - 不 require `@deepseek-ai/dsh-*` 客户端包，不直接写宿主 DOM。
 - **外观与版本**：主题只用 `--dsw-alias-*` token；图标为自绘书签（空心 / 琥珀色实心），不要换回时钟或第三方素材；兼容 `engines.dsh: ^0.4.0-rc.2`（仅在 0.4.0-rc.2 实测），升级先跑测试再按 `UPGRADE-CHECKLIST.md` 实机回归。
-- **文档同步**：`README.md` 介绍与快速上手、`GUIDE.md` 用户操作 / FAQ、`ARCHITECTURE.md` 设计 / 依赖 / 兼容、`UPGRADE-CHECKLIST.md` 升级回归、`CHANGELOG.md` 版本变化、本文件维护与发布。用户行为 / 文案变化同步 README、GUIDE、`DICT`（中英 key 一致）、`locale/*.json`；结构 / 依赖变化更新 ARCHITECTURE、UPGRADE-CHECKLIST。
+- **文档同步**：
+  - 职责：README 介绍与快速上手；GUIDE 用户操作 / FAQ；ARCHITECTURE 设计 / 依赖 / 兼容；UPGRADE-CHECKLIST 升级回归；CHANGELOG 版本变化；本文件维护与发布。
+  - 用户行为 / 文案变化同步 README、GUIDE、`DICT`（中英 key 一致）、`locale/*.json`；结构 / 依赖变化更新 ARCHITECTURE、UPGRADE-CHECKLIST。
 
 ## 开发与检查
 
@@ -41,7 +66,12 @@ pnpm test:later    # 仅本插件
 ```
 
 - 提交前 `pnpm typecheck` 与全部 Vitest 必须通过；`dist/` 由 `scripts/build-package.mjs` 生成（`tsc` + esbuild 包装 `window.__ModuleLoader__.load`），不入库、不手改。
-- 测试：`test/store.test.ts`（存储 / 校验 / 标签 / 全局操作）、`host-service.test.ts`（真实 Cordis Host）、`view.test.ts`、`client-store.test.ts`、`client-apply.test.ts`（jsdom 加载真实 Client bundle，覆盖置顶开关 / 重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、Host 握手）、`artifacts.test.ts`。
+- 测试文件：
+  - `store.test.ts`：存储 / 校验 / 标签 / 全局操作
+  - `host-service.test.ts`：真实 Cordis Host
+  - `view.test.ts`、`client-store.test.ts`
+  - `client-apply.test.ts`：jsdom 加载真实 Client bundle，覆盖置顶开关 / 重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、Host 握手
+  - `artifacts.test.ts`：打包与导出契约
 - 运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；React 由 DSH 提供，不得打进 bundle。升级前先核对 DSH 运行时版本。
 - 保持 TypeScript 严格检查与现有风格；存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互改动必须补 / 改测试。
 - Client 模块：`src/client.ts`（入口 / Remote / 置顶策略）、`src/client-panel.ts`、`src/client-glyphs.ts`、`src/client-styles.ts`、`src/client-dict.ts`；保持职责边界。
@@ -85,7 +115,9 @@ git diff --check
 ```
 
 - [ ] 类型检查与全部 Vitest 通过（当前 6 个文件 / 81 项）。
-- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`：仅含 `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`GUIDE.md`、`LICENSE`、`CHANGELOG.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md`（及 `package.json`）。
+- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`，包内仅含：
+  - `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`package.json`
+  - `README.md`、`GUIDE.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] tarball 不含 `src/`、`test/`、`.local/`、`node_modules/`、缓存、日志、凭据、`.tgz` 或绝对路径；`git status --short` 为空。
 
 ### 4. Git 与 npm 发布

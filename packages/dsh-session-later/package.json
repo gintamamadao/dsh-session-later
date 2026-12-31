@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-later",
   "version": "0.4.1",
-  "description": "Mark sessions as Later, tag them, and collect everything in a dedicated sidebar panel, with an optional switch to turn off native pinning.",
+  "description": "DeepSeek Harness plugin: mark sessions as Later in a manual list, tag and organize them in a sidebar panel, with an optional switch to turn off native pinning.",
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",
@@ -72,5 +72,15 @@
     "@deepseek-ai/cordis": "4.3.0",
     "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.2",
     "zod": "4.6.6"
-  }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session",
+    "later",
+    "bookmarks",
+    "tags",
+    "manual-list"
+  ]
 }

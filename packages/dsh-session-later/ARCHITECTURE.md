@@ -105,7 +105,10 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 - Host：`src/typert.ts` 导出 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、6 个 invocation），`exports['./typert']` 暴露。
 - Client：`ctx.remote.$mount({ package, descriptors })` 后 `ctx.plugin({ inject: ['remote.sessionLater'], apply })` 等待服务；返回 `{ ok: true, value }` / `{ ok: false, error }`，`unwrap` 转为异常。
 - 参数：`sessionId`/`from`/`to`/`tag` 为非空字符串，`later`/`disabled` 为布尔，`tags` 为最多 100 项原始字符串数组（Host 去重后 ≤5）。
-- **Host 版本握手（`HOST_API_VERSION = 2`）**：DSH 的 `remote.sessionLater` 方法表由 Client 自己的 descriptor 安装，旧 Host 的对象上也有新方法名，不能靠“方法是否存在”识别旧 Host。因此 Host 的 `getState()` 返回 `{ ...LaterState, api: HOST_API_VERSION }`（运行时字段，不落盘）；Client `remoteApi.getState` 要求 `typeof api === 'number' && api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态并提示重载插件。Host 重载后「重试」/ focus 刷新自愈。新增 Remote 或依赖新结果形状时 bump `HOST_API_VERSION`；老 Client 忽略 `api`，新 Host 兼容老 Client。
+- **Host 版本握手（`HOST_API_VERSION = 2`）**：
+  - DSH 的 `remote.sessionLater` 方法表由 Client 自己的 descriptor 安装，旧 Host 对象上也有新方法名，因此不能用“方法是否存在”识别旧 Host。
+  - Host 的 `getState()` 返回 `{ ...LaterState, api: HOST_API_VERSION }`（运行时字段，不落盘）；Client `remoteApi.getState` 要求 `typeof api === 'number' && api >= HOST_API_VERSION`，否则抛 `hostOutdated`，`refresh()` 进入错误态并提示重载插件。
+  - Host 重载后「重试」/ focus 刷新自愈。新增 Remote 或依赖新结果形状时 bump `HOST_API_VERSION`；老 Client 忽略 `api`，新 Host 兼容老 Client。
 - **Host 重载**：新增 Remote 方法后仅热重载 Client 会 404；需重载 Host 插件（`plugin_manager set_plugin` 重新启用同一条目）或重启 DSH。
 
 ## 6. Client 设计
@@ -163,14 +166,20 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | 行 | 标题、工作区、最近活动 / 标记时间、状态 chip、`#标签`；归档 / 失效行 `aria-disabled="true"`（仍可聚焦，点击解释），不是原生 `disabled` |
 | 顶部开关 | `role="switch"` + `aria-checked` + `aria-describedby`；`loading`/`error` 或 `pinPending` 时禁用 |
 | 置顶残留 | `pinDisabled` 且 `pinnedSessionIds` 非空时显示「仍有 N 个置顶未取消」+「重试取消置顶」 |
-| 标签编辑 | 行内展开；回车 / `,` / `，` 提交；粘贴多标签；`2/5` 计数；满 5 禁用输入；`compositionstart/end` + `isComposing` 保护输入法；Esc /「完成」收起并还原焦点到标签按钮；编辑区不是行主按钮的子元素；行被移除时自动收起；联想列出未使用的已有标签并按输入过滤 |
-| 标签筛选 / 管理 | 标签栏：未加标签伪标签 + 标签（使用数降序、大小写不敏感合并）+ 展开全部（>20）+「管理标签」；多选 AND，与搜索 AND，未加标签与具体标签互斥；陈旧选择自动清理；管理区重命名 / 删除（二次确认），全局原子操作 |
-| 多选与批量 | 每行复选框；批量栏显示已选数、批量加标签（5 个上限预检，任一超限整批不执行）、二次确认移出所选、清除选择；消失的行自动移出选择 |
+| 标签编辑 | 行内展开；提交、计数、上限提示、输入法保护、焦点回收（细节见下） |
+| 标签筛选 / 管理 | 未加标签 + 标签多选（AND）+ 展开 + 管理区 |
+| 多选与批量 | 复选框 + 批量栏：加标签、二次确认移出 |
 | 移除行 | 焦点回到面板标题 `h1#dsl-panel-title`（`tabIndex: -1`） |
 
 - 排序：活跃 → 已归档 → 已失效；同组按 `updatedAt ?? markedAt` 倒序，再按 `markedAt` 倒序、`sessionId` 字典序。
 - `sessionsLoaded` 仅当 `sessions.phase === 'ready'`；其它 phase 视为未知，不标「已失效」。
 - 搜索匹配标题 / 工作区 / 标签文本；`collectTags` 以行顺序首次写法为显示拼写，按数量降序再 `localeCompare`。
+
+**交互细节**
+
+- **标签编辑**：回车 / `,` / `，` 提交；支持粘贴多个标签；显示 `2/5` 计数，满 5 个禁用输入；用 `compositionstart/end` + `isComposing` 保护中文输入法；Esc /「完成」收起并还原焦点到标签按钮；编辑区不是行主按钮的子元素，行被移除时自动收起；联想只列该会话未使用的已有标签，并按输入过滤。
+- **标签筛选与管理**：标签栏包含「未加标签」、标签（使用数降序、大小写不敏感合并）、展开全部（>20）与「管理标签」；多选 AND、与搜索 AND、「未加标签」与具体标签互斥；陈旧选择自动清理；管理区支持重命名 / 删除（删除二次确认），走 Host 全局原子操作。
+- **多选与批量**：每行复选框；批量栏显示已选数、批量加标签（5 个上限预检，任一超限整批不执行）、二次确认移出所选、清除选择；消失的行自动移出选择。
 
 ### 6.5 locale 回退
 
@@ -247,7 +256,7 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | `sidebar.session.row.trailing`（list） | owner props `{ sessionId }`；非交互 |
 | `sidebar.panellist` / `.trailing` | owner props `{ size, active }` / `{ wide, active }`；trailing 在入口按钮内部，不放交互元素 |
 | `main` / `contextMenu.icon`（keyed） | key `session-later` / `session-later.bookmark` |
-| 标准 hooks | `useSessions`：`{ phase, byId }`，`byId[id]` 含 `displayTitle`（必有）、`title?`、`cwd?`、`updatedAt`、`blank?` 等；仅 `phase === 'ready'` 时判失效。`useWorkspaces`：`items[{ workspaceId, title, path, sessionIds }]`、`archivedSessionIds`、`pinnedSessionIds`、`phase`。`useSessionStatus`：`Map<sessionId, { running, pendingInteraction?: object, completionUnread? }>`（`pendingInteraction` 是对象或 `undefined`） |
+| 标准 hooks | `useSessions` / `useWorkspaces` / `useSessionStatus`；字段形状见下方说明 |
 | `ctx.contextMenus.register` / `notify` | `target: 'session'`，`resolve({ sessionId }, signal)` 返回 `{ id, label, failureLabel?, icon: { key }, run, disabled? }[]`；`notify(text, ok)` 弹 toast |
 | 原生会话菜单 `session.pin` | 由 `dsh-client-ui-workspace` 注册，第三方无法移除；开关开启期间靠监听撤销，无法隐藏菜单项（无 CSS/DOM hack） |
 | `ctx.uiWorkspace.openSession(sessionId)` | 打开会话并切回主面板；在 `inject` 中 |
@@ -261,9 +270,17 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | `package.json` | `exports`（`.`、`./client`、`./typert`、`./locale/*.json`、`./icon`、`./package.json`）；`dsh.bundle.patch`；`dsh.client`（`platform: 'web'`、`immediately: true`、`inject` 列表）；`files` 白名单；`engines` |
 | 清理语义 | `ctx.effect` / `ctx.slots.inject` / 返回 disposer；卸载、HMR 后全部释放，重新 `apply` 不报重复注册 |
 
+**标准 hooks 字段（DSH 0.4.0-rc.2）**
+
+- `useSessions(s => s)`：`{ phase, byId }`；`byId[id]` 含 `displayTitle`（必有）、`title?`、`cwd?`、`updatedAt`、`blank?` 等；仅 `phase === 'ready'` 时判失效。
+- `useWorkspaces(s => s)`：`items[{ workspaceId, title, path, sessionIds }]`、`archivedSessionIds`、`pinnedSessionIds`、`phase`。
+- `useSessionStatus(s => s)`：`Map<sessionId, { running, pendingInteraction?: object, completionUnread? }>`；`pendingInteraction` 是对象或 `undefined`。
+
 ### 9.3 版本锁定
 
-运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；`pnpm-lock.yaml` 唯一锁文件。Host 由 `tsc` 输出 ESM（未打包），Client 由 esbuild 打包进 `dist/client.js`；`dist/` 不入库。React 不得打进 bundle。
+- 运行时依赖精确锁定：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`；`pnpm-lock.yaml` 为唯一锁文件。
+- 构建：Host 由 `tsc` 输出 ESM（未打包）；Client 由 esbuild 打包进 `dist/client.js`；`dist/` 不入库。
+- React 由 DSH 客户端提供，不得打进 bundle。
 
 ## 10. 版本与兼容
 
