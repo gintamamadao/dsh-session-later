@@ -2,7 +2,8 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import React from 'react'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -27,20 +28,33 @@ async function loadBundle() {
   return { exports, required, factoryId: captured.id }
 }
 
-function createHarness(initialItems: Array<{ sessionId: string; markedAt: number }>, options: { archived?: string[] } = {}) {
-  let hostState: any = { version: 1, items: initialItems }
+function createHarness(initialItems: Array<{ sessionId: string; markedAt: number }>, options: { archived?: string[]; pinned?: string[]; pinDisabled?: boolean } = {}) {
+  ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+  let hostState: any = { version: 1, items: initialItems, ...(options.pinDisabled ? { pinDisabled: true } : {}) }
   const calls: string[] = []
   const host: any = {
     async getState() { calls.push('getState'); return { ok: true, value: structuredClone(hostState) } },
     async setLater(sessionId: string, later: boolean) {
       calls.push(`setLater:${sessionId}:${later}`)
       const exists = hostState.items.some((item: any) => item.sessionId === sessionId)
-      if (later && !exists) hostState = { version: 1, items: [{ sessionId, markedAt: 1_700_000_000_000 }, ...hostState.items] }
-      if (!later) hostState = { version: 1, items: hostState.items.filter((item: any) => item.sessionId !== sessionId) }
+      if (later && !exists) hostState = { ...hostState, items: [{ sessionId, markedAt: 1_700_000_000_000 }, ...hostState.items] }
+      if (!later) hostState = { ...hostState, items: hostState.items.filter((item: any) => item.sessionId !== sessionId) }
+      return { ok: true, value: structuredClone(hostState) }
+    },
+    async setPinDisabled(disabled: boolean) {
+      calls.push(`setPinDisabled:${disabled}`)
+      const { pinDisabled: _ignored, ...rest } = hostState
+      hostState = disabled ? { ...rest, pinDisabled: true } : rest
       return { ok: true, value: structuredClone(hostState) }
     },
   }
   const slots = new Map<string, Registered>()
+  // Seed the shipped native pin cell so replacing/restoring it can be observed.
+  const nativePinRender = () => React.createElement('button', { 'data-native-pin': 'true' }, 'pin')
+  slots.set('sidebar.workspaces.session.row.action|pin', {
+    options: { name: 'sidebar.workspaces.session.row.action', id: 'pin', order: 200 },
+    render: nativePinRender,
+  })
   const disposers: Array<() => any> = []
   const menus = new Map<string, any>()
   const notifications: Array<[string, boolean]> = []
@@ -74,8 +88,16 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       },
       register(options: any, render: (owner: any) => React.ReactElement) {
         const key = `${options.name}|${options.id ?? options.key}`
+        const previous = slots.get(key)
         slots.set(key, { options, render })
-        return () => { slots.delete(key) }
+        let done = false
+        return () => {
+          if (done) return
+          done = true
+          if (slots.get(key)?.render !== render) return
+          if (previous === undefined) slots.delete(key)
+          else slots.set(key, previous)
+        }
       },
     },
     remote: {
@@ -88,7 +110,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       let disposed = false
       return {
         async await() {
-          if (!disposed) await fiber.apply({ get: (name: string) => (name === 'remote.sessionLater' ? host : undefined) })
+          if (!disposed) await fiber.apply({ get: (name: string) => ctx.get(name) })
         },
         async dispose() { disposed = true },
       }
@@ -106,18 +128,58 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       s2: { id: 's2', title: '另一个会话', displayTitle: '另一个会话', cwd: '/work/other', updatedAt: 1_700_000_050_000 },
     },
   }
-  const workspacesSnap = {
+  let workspacesState: any = {
     items: [{ workspaceId: 'w1', title: '默认工作区', path: '/work/notes', sessionIds: ['s1'] }],
     archivedSessionIds: options.archived ?? [],
+    pinnedSessionIds: [...(options.pinned ?? [])],
+  }
+  const workspaceListeners = new Set<() => void>()
+  const publishWorkspaces = () => { for (const listener of [...workspaceListeners]) listener() }
+  const unpinCalls: string[] = []
+  const workspaceRemote = {
+    async unpinSession({ sessionId }: { sessionId: string }) {
+      unpinCalls.push(sessionId)
+      workspacesState = {
+        ...workspacesState,
+        pinnedSessionIds: workspacesState.pinnedSessionIds.filter((id: string) => id !== sessionId),
+      }
+      publishWorkspaces()
+      return { ok: true, value: { pinnedSessionIds: workspacesState.pinnedSessionIds } }
+    },
   }
   const statuses = new Map([['s1', { running: true }]])
   const standardProps = {
     useSessions: (select: (value: any) => any) => select(sessionsSnap),
-    useWorkspaces: (select: (value: any) => any) => select(workspacesSnap),
+    useWorkspaces: (select: (value: any) => any) => select(workspacesState),
     useSessionStatus: (select: (value: any) => any) => select(statuses),
+  }
+  ctx.get = (name: string) => {
+    if (name === 'remote.sessionLater') return host
+    if (name === 'remote.workspace') return workspaceRemote
+    return undefined
+  }
+  ctx.remote.workspace = workspaceRemote
+  ctx.workspaces = {
+    list: {
+      getSnapshot: () => workspacesState,
+      subscribe: (listener: () => void) => {
+        workspaceListeners.add(listener)
+        return () => { workspaceListeners.delete(listener) }
+      },
+    },
   }
   return {
     ctx, host, calls, slots, disposers, menus, notifications, standardProps,
+    pinSession(sessionId: string) {
+      workspacesState = {
+        ...workspacesState,
+        pinnedSessionIds: [sessionId, ...workspacesState.pinnedSessionIds.filter((id: string) => id !== sessionId)],
+      }
+      publishWorkspaces()
+    },
+    get workspacesState() { return workspacesState },
+    get unpinCalls() { return unpinCalls },
+    get hostState() { return hostState },
     get mounted() { return mounted }, get localeDict() { return boundNs === null ? null : localeDicts.get(boundNs) }, setLanguage(next: 'zh' | 'en') { language = next },
     async disposeAll() { for (const dispose of disposers.splice(0).reverse()) await dispose() },
   }
@@ -134,7 +196,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
 
     expect(harness.mounted?.package).toBe('dsh-session-later')
     expect(harness.mounted?.descriptors.map((descriptor: any) => descriptor.id)).toEqual([
-      'sessionLater/getState', 'sessionLater/setLater',
+      'sessionLater/getState', 'sessionLater/setLater', 'sessionLater/setPinDisabled',
     ])
     expect(harness.calls).toEqual(['getState'])
     expect([...harness.slots.keys()].sort()).toEqual([
@@ -143,6 +205,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
       'sidebar.panellist.trailing|session-later',
       'sidebar.panellist|session-later',
       'sidebar.session.row.trailing|session-later-marker',
+      'sidebar.workspaces.session.row.action|pin',
       'sidebar.workspaces.session.row.action|session-later',
     ])
     expect(harness.localeDict.zh.navTitle).toBe('稍后')
@@ -154,6 +217,9 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const emptyHtml = renderToStaticMarkup(panelSlot.render({ ...harness.standardProps }))
     expect(emptyHtml).toContain('稍后')
     expect(emptyHtml).toContain('还没有稍后的会话')
+    expect(emptyHtml).toContain('role="switch"')
+    expect(emptyHtml).toContain('aria-checked="false"')
+    expect(emptyHtml).toContain('关闭置顶功能')
     expect(emptyHtml).toContain('在侧栏会话行悬停点击书签')
 
     // Row action is ready and reports the unmarked state.
@@ -204,7 +270,9 @@ describe('built Client bundle against a DSH-shaped context', () => {
     // Teardown releases every registration, and the module can be applied again
     // in the same page (the hot-reload path) without stale entries.
     await harness.disposeAll()
-    expect(harness.slots.size).toBe(0)
+    // Only the shipped native pin cell seeded by the harness remains.
+    expect([...harness.slots.keys()]).toEqual(['sidebar.workspaces.session.row.action|pin'])
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
     expect(harness.menus.size).toBe(0)
     expect(harness.mounted ?? null).toBeNull()
     await exports.apply(harness.ctx)
@@ -248,6 +316,63 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect((html.match(/<button[^>]*class="dsl-row-main" aria-disabled="true"/g) ?? []).length).toBe(2)
     expect(html).not.toMatch(/<button[^>]*class="dsl-row-main"[^>]*\bdisabled=""/)
     expect(html).toContain('整理发布清单')
+    await harness.disposeAll()
+  })
+
+  it('turn-off-pinning switch hides the native pin cell, unpins existing pins, undoes new pins, and restores on disable', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { pinned: ['pinned-a', 'pinned-b'] })
+    await exports.apply(harness.ctx)
+    const pinKey = 'sidebar.workspaces.session.row.action|pin'
+    expect(harness.slots.get(pinKey)!.render({})).not.toBeNull()
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    const switchButton = container.querySelector('button[role="switch"]') as HTMLButtonElement
+    expect(switchButton).toBeTruthy()
+    expect(switchButton.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => {
+      switchButton.click()
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+    expect(harness.calls).toContain('setPinDisabled:true')
+    expect(container.querySelector('button[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
+    expect(harness.slots.get(pinKey)!.render({})).toBeNull()
+    expect(harness.slots.get(pinKey)!.options.priority).toBe(-1)
+    expect(harness.unpinCalls).toEqual(['pinned-a', 'pinned-b'])
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    expect(harness.notifications).toContainEqual(['已关闭置顶功能', true])
+
+    // The native session-menu pin action cannot be unregistered through the
+    // public API; if it pins again while the switch is on, the watcher undoes it.
+    await act(async () => {
+      harness.pinSession('pinned-c')
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+    expect(harness.unpinCalls).toContain('pinned-c')
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    expect(harness.notifications).toContainEqual(['置顶已关闭，已自动取消置顶', true])
+    expect(harness.slots.get(pinKey)!.render({})).toBeNull()
+
+    // Turning the switch off restores the native pin cell and does not re-pin.
+    const buttonOff = container.querySelector('button[role="switch"]') as HTMLButtonElement
+    await act(async () => {
+      buttonOff.click()
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+    expect(harness.calls).toContain('setPinDisabled:false')
+    expect(container.querySelector('button[role="switch"]')!.getAttribute('aria-checked')).toBe('false')
+    expect(harness.slots.get(pinKey)!.render({})).not.toBeNull()
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    expect(harness.notifications).toContainEqual(['已恢复置顶功能', true])
+    expect(harness.hostState.pinDisabled).toBeUndefined()
+
+    await act(async () => { root.unmount() })
+    container.remove()
     await harness.disposeAll()
   })
 

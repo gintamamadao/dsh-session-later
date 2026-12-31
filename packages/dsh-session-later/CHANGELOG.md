@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-31
+
+- 新增「关闭置顶功能」开关（位于「稍后」面板顶部）：开启后隐藏会话行悬停区的原生置顶按钮，并通过官方 `remote.workspace.unpinSession` 自动取消已有的置顶会话；关闭后恢复原生置顶按钮，不自动恢复之前取消的置顶。
+- 开关状态以 `pinDisabled: true` 持久化在同一个 `session_later` 状态中，新增 Remote `sessionLater/setPinDisabled`，同一 Host 的多个窗口会同步；状态读取兼容没有该字段的旧数据。
+- 开启期间若仍通过会话菜单的原生「置顶会话」置顶，客户端会监听 `pinnedSessionIds` 变化并立即取消置顶且提示。由于 DSH 没有公开 API 移除其它插件的菜单项，该菜单项在关闭期间仍会显示（已知限制，已写入 README 与升级清单）。
+- 新增存储校验、Host 服务、客户端状态与真实 bundle 交互（React DOM 开关点击）测试；更新 AGENTS.md、UPGRADE-CHECKLIST.md、README 与双语元数据。
+
 ## 0.1.1 — 2026-12-31
 
 - 图标改为书签（未标记为空心，已标记为琥珀色实心），避免与「自动化任务」的时钟图标重复；文案中的“时钟”同步改为“书签”。

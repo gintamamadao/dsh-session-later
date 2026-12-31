@@ -31,6 +31,10 @@ export class SessionLaterService extends TypertRemoteService {
   setLater(sessionId: string, later: boolean): Promise<LaterState> {
     return this.store.setLater(sessionId, later)
   }
+
+  setPinDisabled(disabled: boolean): Promise<LaterState> {
+    return this.store.setPinDisabled(disabled)
+  }
 }
 
 // Stage-3 decorators register instance initializers. Apply them to a lightweight
@@ -40,6 +44,7 @@ const remoteInitializers: Array<(this: unknown) => void> = []
 for (const [name, method] of [
   ['getState', SessionLaterService.prototype.getState],
   ['setLater', SessionLaterService.prototype.setLater],
+  ['setPinDisabled', SessionLaterService.prototype.setPinDisabled],
 ] as const) {
   ;(Remote as any)(name)(method, {
     kind: 'method',

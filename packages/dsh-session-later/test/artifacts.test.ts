@@ -52,10 +52,13 @@ describe('package and build artifacts', () => {
     expect(descriptors.map((descriptor) => descriptor.id)).toEqual([
       'dsh-session-later#sessionLater/getState',
       'dsh-session-later#sessionLater/setLater',
+      'dsh-session-later#sessionLater/setPinDisabled',
     ])
     expect(descriptors[0].parameters).toEqual([])
     expect(descriptors[1].method).toBe('setLater')
     expect(descriptors[1].parameters).toHaveLength(2)
+    expect(descriptors[2].method).toBe('setPinDisabled')
+    expect(descriptors[2].parameters).toHaveLength(1)
   })
 
   it('exports a Host apply function for the bundle patch row', async () => {

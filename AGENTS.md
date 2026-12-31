@@ -8,9 +8,9 @@
 - npm 包名：`dsh-session-later`；显示名：稍后 / Later；核心定位是**手动“稍后”清单**，不做时间型 snooze。
 - 以下内部标识属于兼容契约，除非有明确的迁移方案，否则不要改名：
   - Cordis patch 行 id 与包名：`dsh-session-later`；
-  - Host 服务 key / Remote 命名空间 / locale 命名空间：`sessionLater`；Remote 方法：`getState`、`setLater`（wire 端点 `sessionLater/getState`、`sessionLater/setLater`，Host Typert id 形如 `dsh-session-later#sessionLater/getState`）；
-  - JSON KV 单元：`session_later`，`version: 1`，`hasGlobal: true`，状态形如 `{ version: 1, items: [{ sessionId, markedAt }] }`；本机文件 `<DSH_HOME>/storages/session_later.json`；
-  - Client 插槽标识：行内按钮 `sidebar.workspaces.session.row.action#session-later`（order 150）；行尾徽标 `sidebar.session.row.trailing#session-later-marker`（order 35）；侧栏入口 `sidebar.panellist#session-later`（order 5）与 `sidebar.panellist.trailing#session-later`；主面板 `main#session-later`；右键/菜单项 `contextMenus.register({ id: 'session-later.toggle', target: 'session', order: 170 })`；菜单图标 `contextMenu.icon#session-later.bookmark`；
+  - Host 服务 key / Remote 命名空间 / locale 命名空间：`sessionLater`；Remote 方法：`getState`、`setLater`、`setPinDisabled`（wire 端点 `sessionLater/getState`、`sessionLater/setLater`、`sessionLater/setPinDisabled`，Host Typert id 形如 `dsh-session-later#sessionLater/getState`）；
+  - JSON KV 单元：`session_later`，`version: 1`，`hasGlobal: true`，状态形如 `{ version: 1, items: [{ sessionId, markedAt }], pinDisabled?: true }`（`pinDisabled` 仅在开关打开时写入）；本机文件 `<DSH_HOME>/storages/session_later.json`；
+  - Client 插槽标识：行内按钮 `sidebar.workspaces.session.row.action#session-later`（order 150）；行尾徽标 `sidebar.session.row.trailing#session-later-marker`（order 35）；侧栏入口 `sidebar.panellist#session-later`（order 5）与 `sidebar.panellist.trailing#session-later`；主面板 `main#session-later`；右键/菜单项 `contextMenus.register({ id: 'session-later.toggle', target: 'session', order: 170 })`；菜单图标 `contextMenu.icon#session-later.bookmark`；置顶占位器 `sidebar.workspaces.session.row.action#pin`（order 200，**priority: -1**，仅在 `pinDisabled` 时注册，以低优先级影子覆盖原生 `pin` priority 0 并用空组件隐藏行内置顶按钮，释放即恢复原生项）；
   - 多窗口同步频道：`BroadcastChannel('dsh-session-later:sessionLater')`；
   - locale 命名空间 `sessionLater`；热重载时若基础命名空间被旧构建占用，允许为本次 fiber 使用临时私有命名空间 `sessionLater.<rev>`。
 
@@ -18,9 +18,11 @@
 
 - 「稍后」是插件自有的手动标记：不写入会话日志，不调用 DSH 的 `pinSession` / `archiveSession` / `sessionStatus`，不修改置顶、归档、未读状态，不保存会话正文或标题副本（只存 `sessionId` 与 `markedAt`）。
 - 打开会话不会清除标记；只有「移出稍后」（行内按钮、菜单、面板 ×）才清除。归档会话保留并标注；已不存在的会话显示为失效；这不是 bug。
-- Host 侧只暴露 `getState` / `setLater` 两个 Remote 方法；持久化只使用 JSON KV 单元 `session_later`。数据损坏或版本未知时必须拒绝启动并保持原数据不动，不能静默清空。
+- 「关闭置顶功能」开关（`pinDisabled: true`）开启时：隐藏会话行置顶按钮，并通过官方 `ctx.remote.workspace.unpinSession({ sessionId })` 取消所有 `pinnedSessionIds`；同时监听 `ctx.workspaces.list`，发现有新的置顶就立即取消并提示。关闭开关只恢复行内置顶按钮，不自动重新置顶。不要为此修改 `ctx.workspaces` / `ctx.remoteAccess` 等共享服务，也不要注入 CSS 去隐藏 DOM。
+- DSH 目前没有公开 API 移除其它插件注册的会话菜单项（`contextMenus.register` 按 `target + id` 去重且原生 `session.pin` 无法由第三方释放），所以关闭置顶期间会话菜单里的「置顶会话」仍会显示；只能靠上述监听器自动撤销，并必须在文档中如实说明这一限制。
+- Host 侧只暴露 `getState` / `setLater` / `setPinDisabled` 三个 Remote 方法；持久化只使用 JSON KV 单元 `session_later`。数据损坏或版本未知时必须拒绝启动并保持原数据不动，不能静默清空。
 - 不发起网络请求，不加遥测/上报，不把用户数据发送到第三方；唯一的跨窗口通信是浏览器同源 `BroadcastChannel`，只传 `'changed'` 通知，状态始终以 Host 为准。
-- Client 只使用 DSH 公开插槽、服务与标准 props（`slots`、`remote`、`locale`、`contextMenus`、`uiWorkspace`；`useSessions` / `useWorkspaces` / `useSessionStatus`），不要 `require('@deepseek-ai/dsh-*')` 客户端包，也不要直接写宿主 DOM。
+- Client 只使用 DSH 公开插槽、服务与标准 props（`inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`useSessions` / `useWorkspaces` / `useSessionStatus`），不要 `require('@deepseek-ai/dsh-*')` 客户端包，也不要直接写宿主 DOM。
 - 主题颜色只用 DSH 主题 token（`--dsw-alias-*`；当前使用 bg-base / bg-layer-1 / bg-layer-2 / border-l1 / border-l2 / brand-primary / label-primary / label-secondary / state-error-primary / state-success-primary / state-warn-primary），不要写死浅色或深色颜色。
 - 图标使用自绘书签（未标记空心、已标记琥珀色实心），不要换回时钟——「自动化任务」已使用时钟，会重复；也不要直接复制第三方品牌素材。
 - 必须兼容 `packages/dsh-session-later/package.json` 中 `engines.dsh` 声明的 DSH 版本（当前 `^0.4.0-rc.1`，已在 0.4.0-rc.2 上实测）。DSH 升级后先跑完整测试，再按 `UPGRADE-CHECKLIST.md` 回归。
@@ -38,7 +40,7 @@ pnpm test            # 先构建 dist/，再跑全部 Vitest 测试
 pnpm test:later      # 仅构建并测试本插件
 ```
 
-- 提交前必须通过 `pnpm typecheck` 与全部 Vitest 测试（源码与测试两套 tsconfig；`test/host-service.test.ts` 在真实 Cordis 上下文验证 Host 服务，`test/client-apply.test.ts` 在 jsdom 加载真实构建的 client bundle）。
+- 提交前必须通过 `pnpm typecheck` 与全部 Vitest 测试（源码与测试两套 tsconfig；当前 6 个测试文件 / 54 项：`test/host-service.test.ts` 在真实 Cordis 上下文验证 Host 服务，`test/client-apply.test.ts` 在 jsdom 加载真实构建的 client bundle 并用 React DOM 点击驱动「关闭置顶功能」开关）。
 - `dist/` 由 `scripts/build-package.mjs` 生成（Host 由 `tsc` 编译，Client 由 esbuild 打包并包进 `window.__ModuleLoader__.load`），**不入库、不要手改或提交**。
 - 运行时依赖：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`（与当前 DSH 版本线匹配）；React 由 DSH 客户端提供，不得打进 bundle。不要随意升级这些版本；需要升级时先核对 DSH 运行时版本并完整回归。
 - 保持 TypeScript 严格检查与现有代码风格；与核心行为相关的改动（存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互）必须补充或更新测试。
@@ -61,6 +63,7 @@ pnpm test:later      # 仅构建并测试本插件
 
 - [ ] 明确目标版本号与变更范围；用 `git status`、`git diff` 复核所有改动，确认没有无关改动、调试残留或未提交文件。
 - [ ] 复核核心链路未被破坏：行内书签按钮与右键/`⋯` 菜单「标记为稍后 / 移出稍后」；成功与失败提示；侧栏「稍后」计数；行尾琥珀色书签；面板列表、搜索、排序（活跃 → 已归档 → 已失效，同组按最近活动倒序）；点击面板行打开会话且**标记保留**；面板 × 与菜单移出；空态、加载态、错误态；归档/失效行 `aria-disabled` 与点击说明；多窗口刷新。
+- [ ] 复核「关闭置顶功能」开关：默认关闭时原生置顶按钮与行为不变；开启后行内置顶按钮被隐藏（priority -1 影子覆盖）、已有置顶通过 `remote.workspace.unpinSession` 被取消、新的置顶会被监听器立即撤销并提示；关闭后原生置顶按钮恢复且不自动重新置顶；开关状态跨重启与多窗口一致；菜单项仍显示的限制已在 README / 升级清单中说明。
 - [ ] 新增能力必须具备失败、空结果、宿主不可用或存储写入失败时的回退/降级路径：Remote 不可用时面板显示错误且不提供无效重试；写入失败保持原状态并提示；存储损坏时拒绝激活并保留原数据。
 - [ ] 不新增遥测/网络请求；不写会话日志、不调用置顶/归档/未读接口、不保存会话正文或标题副本；本地存储字段变化必须如实写入文档与 CHANGELOG。
 - [ ] 重构不得悄悄改变行为；涉及 UI 交互、Remote/存储契约、可用性（键盘/读屏）或兼容边界的改动，要在 `UPGRADE-CHECKLIST.md` 增加对应回归项。

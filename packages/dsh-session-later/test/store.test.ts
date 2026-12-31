@@ -80,6 +80,13 @@ describe('normalizeState', () => {
     expect(() => normalizeState({ version: 1, items })).toThrow()
   })
 
+  it('accepts the optional pinDisabled switch and rejects non-boolean values', () => {
+    expect(normalizeState({ version: 1, items: [], pinDisabled: true })).toEqual({ version: 1, items: [], pinDisabled: true })
+    expect(normalizeState({ version: 1, items: [], pinDisabled: false })).toEqual({ version: 1, items: [] })
+    expect(() => normalizeState({ version: 1, items: [], pinDisabled: 'yes' })).toThrow()
+    expect(sameState({ version: 1, items: [], pinDisabled: true }, { version: 1, items: [] })).toBe(false)
+  })
+
   it('compares states by value', () => {
     const a = { version: 1 as const, items: [{ sessionId: 'a', markedAt: 1 }] }
     expect(sameState(a, { version: 1, items: [{ sessionId: 'a', markedAt: 1 }] })).toBe(true)
@@ -125,6 +132,40 @@ describe('SessionLaterStore', () => {
     snapshot.items[0].sessionId = 'mutated'
     expect(store.snapshot()).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 10 }] })
     await store.close()
+  })
+
+  it('persists the pin switch without touching Later marks', async () => {
+    const backend = new MemoryBackend()
+    const store = await SessionLaterStore.open(backend)
+    await store.setLater('a', true, 100)
+    expect(await store.setPinDisabled(true)).toEqual({
+      version: 1,
+      items: [{ sessionId: 'a', markedAt: 100 }],
+      pinDisabled: true,
+    })
+    expect(backend.saved).toEqual({ version: 1, items: [{ sessionId: 'a', markedAt: 100 }], pinDisabled: true })
+    // Idempotent: no extra write when the switch already holds its value.
+    const writes = backend.units[0].writeCount
+    await store.setPinDisabled(true)
+    expect(backend.units[0].writeCount).toBe(writes)
+    // Marks can still change while pinning is off.
+    await store.setLater('b', true, 200)
+    expect(store.snapshot().pinDisabled).toBe(true)
+    expect(store.snapshot().items.map((item) => item.sessionId)).toEqual(['b', 'a'])
+    await store.close()
+    const reopened = await SessionLaterStore.open(backend)
+    expect(reopened.snapshot()).toEqual({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
+      pinDisabled: true,
+    })
+    expect(await reopened.setPinDisabled(false)).toEqual({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 200 }, { sessionId: 'a', markedAt: 100 }],
+    })
+    expect(reopened.snapshot().pinDisabled).toBeUndefined()
+    await expect(reopened.setPinDisabled('yes' as unknown as boolean)).rejects.toThrow('布尔值')
+    await reopened.close()
   })
 
   it('serializes concurrent writes and persists across reopen', async () => {

@@ -25,6 +25,8 @@ export interface LaterState {
   readonly version: 1
   /** Newest mark first. */
   readonly items: readonly LaterItem[]
+  /** When true, the plugin hides native pinning and keeps the pin set empty. Omitted while false. */
+  readonly pinDisabled?: boolean
 }
 
 export function emptyState(): LaterState {
@@ -33,6 +35,7 @@ export function emptyState(): LaterState {
 
 export function sameState(a: LaterState, b: LaterState): boolean {
   if (a === b) return true
+  if ((a.pinDisabled === true) !== (b.pinDisabled === true)) return false
   if (a.items.length !== b.items.length) return false
   for (let index = 0; index < a.items.length; index += 1) {
     const left = a.items[index]
@@ -62,6 +65,8 @@ export function normalizeState(saved: unknown): LaterState {
   if (saved.version !== 1) throw new Error(CORRUPT_MESSAGE)
   if (!Array.isArray(saved.items)) throw new Error(CORRUPT_MESSAGE)
   if (saved.items.length > MAX_LATER_SESSIONS) throw new Error(CORRUPT_MESSAGE)
+  const pinDisabled = saved.pinDisabled
+  if (pinDisabled !== undefined && typeof pinDisabled !== 'boolean') throw new Error(CORRUPT_MESSAGE)
   const seen = new Set<string>()
   const items: LaterItem[] = []
   for (const raw of saved.items) {
@@ -70,5 +75,5 @@ export function normalizeState(saved: unknown): LaterState {
     seen.add(item.sessionId)
     items.push(item)
   }
-  return { version: 1, items }
+  return { version: 1, items, ...(pinDisabled === true ? { pinDisabled: true } : {}) }
 }

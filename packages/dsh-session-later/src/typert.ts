@@ -16,6 +16,7 @@ const itemSchema = () => z.object({
 const stateSchema = () => z.object({
   version: z.literal(1),
   items: z.array(itemSchema()),
+  pinDisabled: z.boolean().optional(),
 }).strict()
 
 const stringSchema = () => z.string().min(1)
@@ -51,6 +52,15 @@ const remote = createTypertRemoteInfo({
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
+    [`${REMOTE_NAMESPACE}/setPinDisabled`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'setPinDisabled',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('disabled', `${PACKAGE_NAME}#PinDisabled`, booleanSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
   },
 } as any, z)
 
@@ -69,11 +79,12 @@ export const TYPERT = {
       members: [
         { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState" },
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
+        { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
       ],
       types: [
         {
           name: 'LaterState',
-          declaration: 'export interface LaterState { version: 1; items: LaterItem[] }',
+          declaration: 'export interface LaterState { version: 1; items: LaterItem[]; pinDisabled?: boolean }',
         },
         {
           name: 'LaterItem',

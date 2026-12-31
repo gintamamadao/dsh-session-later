@@ -14,8 +14,10 @@ class FakeApi implements LaterApi {
   calls: string[] = []
   getStateImpl: () => Promise<unknown> = async () => state()
   setLaterImpl: (sessionId: string, later: boolean) => Promise<unknown> = async () => state()
+  setPinDisabledImpl: (disabled: boolean) => Promise<unknown> = async (disabled) => ({ ...state(), ...(disabled ? { pinDisabled: true } : {}) })
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
+  setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
 }
 
 describe('LaterClientStore', () => {
@@ -157,6 +159,41 @@ describe('LaterClientStore', () => {
     store.fail(new Error('remote missing'))
     expect(store.getSnapshot()).toMatchObject({ phase: 'error', error: 'remote missing' })
     expect(changes).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates and persists the pin switch through the serial queue', async () => {
+    const api = new FakeApi()
+    const gate = deferred<unknown>()
+    api.setPinDisabledImpl = () => gate.promise
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    expect(store.getSnapshot().pinDisabled).toBe(false)
+    expect(store.getSnapshot().pinPending).toBe(false)
+
+    const toggling = store.setPinDisabled(true)
+    expect(store.getSnapshot().pinPending).toBe(true)
+    // A second toggle is ignored while the first is in flight.
+    expect(await store.setPinDisabled(false)).toBe(false)
+    await Promise.resolve()
+    expect(api.calls).toEqual(['getState', 'setPinDisabled:true'])
+
+    gate.resolve({ version: 1, items: [], pinDisabled: true })
+    expect(await toggling).toBe(true)
+    expect(store.getSnapshot()).toMatchObject({ phase: 'ready', pinDisabled: true, pinPending: false })
+
+    // Another window changing the Host state is mirrored by a refresh.
+    api.getStateImpl = async () => ({ version: 1, items: [], pinDisabled: true })
+    await store.refresh()
+    expect(store.getSnapshot().pinDisabled).toBe(true)
+    api.getStateImpl = async () => ({ version: 1, items: [] })
+    await store.refresh()
+    expect(store.getSnapshot().pinDisabled).toBe(false)
+
+    // Failures keep the previous switch value and report the reason.
+    api.setPinDisabledImpl = async () => { throw new Error('pin unavailable') }
+    expect(await store.setPinDisabled(true)).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ pinDisabled: false, pinPending: false, lastError: 'pin unavailable' })
   })
 
   it('unwraps typical error shapes', () => {

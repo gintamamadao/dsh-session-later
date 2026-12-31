@@ -63,7 +63,11 @@ export class SessionLaterStore {
   }
 
   snapshot(): LaterState {
-    return { version: 1, items: this.state.items.map((item) => ({ ...item })) }
+    return {
+      version: 1,
+      items: this.state.items.map((item) => ({ ...item })),
+      ...(this.state.pinDisabled === true ? { pinDisabled: true } : {}),
+    }
   }
 
   private commit(action: (current: LaterState) => LaterState): Promise<LaterState> {
@@ -99,10 +103,30 @@ export class SessionLaterStore {
         // Marking an already marked Session is idempotent: keep its original time and position.
         if (exists) return state
         if (state.items.length >= MAX_LATER_SESSIONS) throw new Error('稍后会话数量已达上限')
-        return { version: 1, items: [{ sessionId, markedAt: now }, ...state.items] }
+        return {
+          version: 1,
+          items: [{ sessionId, markedAt: now }, ...state.items],
+          ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+        }
       }
       if (!exists) return state
-      return { version: 1, items: state.items.filter((item) => item.sessionId !== sessionId) }
+      return {
+        version: 1,
+        items: state.items.filter((item) => item.sessionId !== sessionId),
+        ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+      }
+    })
+  }
+
+  /** Persist the native-pinning switch. Setting it never touches Later marks. */
+  setPinDisabled(disabled: boolean): Promise<LaterState> {
+    if (typeof disabled !== 'boolean') {
+      return Promise.reject(new Error('置顶开关必须是布尔值'))
+    }
+    return this.commit((state) => {
+      if ((state.pinDisabled === true) === disabled) return state
+      if (disabled) return { version: 1, items: state.items, pinDisabled: true }
+      return { version: 1, items: state.items }
     })
   }
 

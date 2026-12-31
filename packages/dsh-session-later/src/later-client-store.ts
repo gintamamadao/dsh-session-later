@@ -5,6 +5,10 @@ export type LaterPhase = 'loading' | 'ready' | 'error'
 export interface LaterClientSnapshot {
   readonly phase: LaterPhase
   readonly items: readonly LaterItem[]
+  /** Host-persisted switch: when true the plugin disables native pinning. */
+  readonly pinDisabled: boolean
+  /** A setPinDisabled call is in flight. */
+  readonly pinPending: boolean
   /** Initial load failure; the panel offers a retry. */
   readonly error: string | null
   /** Last mutation failure; the panel shows a dismissible notice. */
@@ -15,6 +19,7 @@ export interface LaterClientSnapshot {
 export interface LaterApi {
   getState(): Promise<unknown>
   setLater(sessionId: string, later: boolean): Promise<unknown>
+  setPinDisabled(disabled: boolean): Promise<unknown>
 }
 
 export type LaterNotifier = (message: string, ok: boolean) => void
@@ -38,6 +43,8 @@ export class LaterClientStore {
   private snapshot: LaterClientSnapshot = Object.freeze({
     phase: 'loading' as LaterPhase,
     items: Object.freeze([]) as readonly LaterItem[],
+    pinDisabled: false,
+    pinPending: false,
     error: null,
     lastError: null,
     pending: new Set<string>() as ReadonlySet<string>,
@@ -91,11 +98,16 @@ export class LaterClientStore {
 
   private accept(state: LaterState, clearLastError: boolean): void {
     const previous = this.snapshot
-    const changed = !sameState({ version: 1, items: previous.items }, state)
+    const changed = !sameState({
+      version: 1,
+      items: previous.items,
+      ...(previous.pinDisabled ? { pinDisabled: true } : {}),
+    }, state)
     if (!changed && previous.phase === 'ready' && previous.error === null && !clearLastError) return
     this.publish({
       phase: 'ready',
       items: state.items,
+      pinDisabled: state.pinDisabled === true,
       error: null,
       lastError: clearLastError ? null : previous.lastError,
     })
@@ -152,6 +164,33 @@ export class LaterClientStore {
   clearError(): void {
     if (this.snapshot.lastError === null) return
     this.publish({ lastError: null })
+  }
+
+  /** Turn native pinning off or back on; persists through the Host. */
+  setPinDisabled(disabled: boolean): Promise<boolean> {
+    if (typeof disabled !== 'boolean') return Promise.resolve(false)
+    if (this.api === null) {
+      this.notify('稍后标记暂时不可用', false)
+      return Promise.resolve(false)
+    }
+    if (this.snapshot.pinPending) return Promise.resolve(false)
+    const api = this.api
+    this.publish({ pinPending: true })
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await api.setPinDisabled(disabled))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        const message = errorMessage(error)
+        this.publish({ lastError: message })
+        this.notify(message, false)
+        return false
+      } finally {
+        this.publish({ pinPending: false })
+      }
+    })
   }
 
   /** The Client half could not mount or reach the Host Remote at all. */

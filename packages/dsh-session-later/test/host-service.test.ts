@@ -75,6 +75,31 @@ describe('Host service in a real Cordis context', () => {
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 1 })
   })
 
+  it('exposes setPinDisabled through the same service and persists it', async () => {
+    const first = createHost()
+    const fiber = first.ctx.plugin({ name: 'host-test-pin-1', apply })
+    await settle()
+    const service = first.ctx.get('sessionLater') as any
+    await service.setLater('marked', true)
+    expect(await service.setPinDisabled(true)).toMatchObject({ version: 1, pinDisabled: true })
+    expect(service.getState().pinDisabled).toBe(true)
+    expect(service.getState().items.map((item: any) => item.sessionId)).toEqual(['marked'])
+    expect(first.read()).toMatchObject({ version: 1, pinDisabled: true })
+    const saved = first.read()
+    await fiber.dispose()
+    await settle()
+
+    const second = createHost(saved)
+    const fiber2 = second.ctx.plugin({ name: 'host-test-pin-2', apply })
+    await settle()
+    const reopened = second.ctx.get('sessionLater') as any
+    expect(reopened.getState()).toMatchObject({ pinDisabled: true, items: [{ sessionId: 'marked' }] })
+    expect(await reopened.setPinDisabled(false)).not.toHaveProperty('pinDisabled')
+    expect(reopened.getState().items).toHaveLength(1)
+    await expect(reopened.setPinDisabled(1)).rejects.toThrow('布尔值')
+    await fiber2.dispose()
+  })
+
   it('reads marks back after a Host restart', async () => {
     const first = createHost()
     const fiber = first.ctx.plugin({ name: 'host-test-1', apply })

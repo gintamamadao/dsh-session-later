@@ -75,6 +75,14 @@ const DICT: Record<Lang, Record<string, string>> = {
     untitled: '未命名会话',
     activityPrefix: '最近活动',
     markedPrefix: '标记于',
+    pinToggleTitle: '关闭置顶功能',
+    pinToggleHint: '开启后隐藏会话行的置顶按钮，并自动取消已有置顶。会话菜单里的「置顶会话」仍会显示，但点击后会被立即取消。',
+    pinToggleAria: '关闭置顶功能',
+    pinDisableToast: '已关闭置顶功能',
+    pinEnableToast: '已恢复置顶功能',
+    pinBlockedToast: '置顶已关闭，已自动取消置顶',
+    pinUnpinFailed: '取消置顶失败',
+    pinUnavailable: '置顶服务暂时不可用',
     footerNote: '标记只保存在本机 DSH 数据目录，不写入对话内容和会话日志。',
     dismiss: '关闭',
     openLabel: '打开会话：{title}',
@@ -115,6 +123,14 @@ const DICT: Record<Lang, Record<string, string>> = {
     untitled: 'Untitled session',
     activityPrefix: 'Last active',
     markedPrefix: 'Marked',
+    pinToggleTitle: 'Turn off pinning',
+    pinToggleHint: 'Hides the pin button on session rows and unpins existing pinned sessions. “Pin session” in the session menu still appears, but choosing it is undone immediately.',
+    pinToggleAria: 'Turn off pinning',
+    pinDisableToast: 'Pinning turned off',
+    pinEnableToast: 'Pinning restored',
+    pinBlockedToast: 'Pinning is off — the pin was undone automatically',
+    pinUnpinFailed: 'Could not unpin the session',
+    pinUnavailable: 'Pinning is temporarily unavailable',
     footerNote: 'Marks live only in this machine’s DSH data directory. Conversation content and session logs are not touched.',
     dismiss: 'Dismiss',
     openLabel: 'Open session: {title}',
@@ -171,11 +187,21 @@ const PANEL_CSS = `
 .dsl-empty-icon { width: 48px; height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-state-warn-primary); margin-bottom: 14px; }
 .dsl-empty-title { font-size: 15px; font-weight: 600; margin: 0; }
 .dsl-empty-hint { margin: 6px 0 0; max-width: 420px; font-size: 13px; line-height: 1.65; color: var(--dsw-alias-label-secondary); }
+.dsl-pin-switch-row { margin-top: 18px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+.dsl-pin-switch-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dsl-pin-switch-title { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+.dsl-pin-switch-hint { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); }
+.dsl-switch { flex: none; position: relative; width: 38px; height: 22px; padding: 0; box-sizing: border-box; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.dsl-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsl-switch[aria-checked="true"] { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.dsl-switch:disabled { opacity: .5; cursor: default; }
+.dsl-switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-bg-base); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); transition: transform .15s ease; }
+.dsl-switch[aria-checked="true"] .dsl-switch-thumb { transform: translateX(16px); }
 .dsl-footer { margin: 22px 0 0; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
 .dsl-loading { margin-top: 28px; padding: 36px 24px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); }
 .dsl-spinner { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-brand-primary); border-radius: 50%; animation: dsl-spin .8s linear infinite; }
 @keyframes dsl-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .dsl-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dsl-spinner { animation: none; } .dsl-switch, .dsl-switch-thumb { transition: none; } }
 @media (max-width: 640px) { .dsl-page { padding: 22px 16px 36px; } .dsl-workspace { max-width: 160px; } }
 `
 
@@ -450,6 +476,26 @@ function LaterPanel(props: any): React.ReactNode {
     }))
   }
 
+  const pinSwitch = h('div', { className: 'dsl-pin-switch-row' },
+    h('div', { className: 'dsl-pin-switch-text' },
+      h('span', { className: 'dsl-pin-switch-title' }, t('pinToggleTitle')),
+      h('span', { className: 'dsl-pin-switch-hint' }, t('pinToggleHint'))),
+    h('button', {
+      type: 'button',
+      role: 'switch',
+      className: 'dsl-switch',
+      'aria-checked': snapshot.pinDisabled ? 'true' : 'false',
+      'aria-label': t('pinToggleAria'),
+      title: t('pinToggleAria'),
+      disabled: snapshot.pinPending || snapshot.phase !== 'ready',
+      onClick: () => {
+        const next = !snapshot.pinDisabled
+        void store.setPinDisabled(next).then((ok: boolean) => {
+          if (ok) notify(t(next ? 'pinDisableToast' : 'pinEnableToast'), true)
+        })
+      },
+    }, h('span', { className: 'dsl-switch-thumb', 'aria-hidden': 'true' })))
+
   return h('div', { className: 'dsl-panel' },
     h('div', { className: 'dsl-page' },
       h('style', { dangerouslySetInnerHTML: { __html: PANEL_CSS } }),
@@ -461,6 +507,7 @@ function LaterPanel(props: any): React.ReactNode {
           ? h('span', { className: 'dsl-count', title: fill(t('countUnit'), { count: total }) },
             total > 99 ? '99+' : String(total))
           : null),
+      pinSwitch,
       total > 0
         ? h('div', { className: 'dsl-toolbar' },
           h('div', { className: 'dsl-search-wrap' },
@@ -504,6 +551,7 @@ function remoteApi(host: any): LaterApi {
   return {
     getState: () => call('getState'),
     setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later),
+    setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled),
   }
 }
 
@@ -574,6 +622,17 @@ const contribution = {
       ],
       result: stateCodec(),
     },
+    {
+      id: `${REMOTE_NAMESPACE}/setPinDisabled`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'setPinDisabled',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('setPinDisabled', 'disabled', booleanSchema),
+      ],
+      result: stateCodec(),
+    },
   ],
 }
 
@@ -581,7 +640,7 @@ const contribution = {
 /* Plugin entry                                                        */
 /* ------------------------------------------------------------------ */
 
-export const inject = ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace']
+export const inject = ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']
 
 export async function apply(ctx: any): Promise<void> {
   let disposed = false
@@ -704,6 +763,140 @@ export async function apply(ctx: any): Promise<void> {
     console.warn('[session-later] session context menu unavailable:', error)
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Optional "turn off pinning" policy                                  */
+  /* ------------------------------------------------------------------ */
+
+  const getWorkspaceRemote = (): any => {
+    try {
+      const fromGet = typeof ctx.get === 'function' ? ctx.get('remote.workspace') : undefined
+      return fromGet ?? ctx.remote?.workspace
+    } catch {
+      return ctx.remote?.workspace
+    }
+  }
+  const readPinnedSessionIds = (): string[] => {
+    try {
+      const ids = ctx.workspaces?.list?.getSnapshot?.()?.pinnedSessionIds
+      return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === 'string') : []
+    } catch {
+      return []
+    }
+  }
+
+  let pinBlockerDisposer: (() => void) | undefined
+  let stopPinWatch: (() => void) | undefined
+  let pinWasDisabled = false
+  let unpinBusy = false
+  let pinPolicyAlive = true
+
+  // DSH ships the native pin action in the `pin` cell of the row-action list.
+  // Reusing that shipped id while the switch is on replaces the native button
+  // with an empty cell; disposing the registration restores the native entry.
+  const installPinBlocker = (): void => {
+    if (pinBlockerDisposer !== undefined) return
+    try {
+      pinBlockerDisposer = ctx.slots.inject('sidebar.workspaces.session.row.action', () =>
+        ctx.slots.register({
+          name: 'sidebar.workspaces.session.row.action',
+          id: 'pin',
+          order: 200,
+          // DSH renders the lowest priority for a list cell and rejects a
+          // same-priority duplicate: -1 shadows the shipped pin (priority 0).
+          priority: -1,
+          locale: NS,
+        }, () => null))
+    } catch (error) {
+      console.warn('[session-later] native pin action could not be hidden:', error)
+      pinBlockerDisposer = undefined
+    }
+  }
+  const removePinBlocker = (): void => {
+    const dispose = pinBlockerDisposer
+    pinBlockerDisposer = undefined
+    if (dispose !== undefined) {
+      try { dispose() } catch (error) { console.warn('[session-later] native pin action could not be restored:', error) }
+    }
+  }
+
+  // DSH has no public API to unregister another plugin's menu contribution, so
+  // the native "Pin session" menu row stays visible. Calling it still works
+  // for a moment; this watcher immediately undoes it while pinning is off.
+  const unpinAll = async (announceBlocked: boolean): Promise<void> => {
+    if (unpinBusy || !pinPolicyAlive) return
+    const pinned = readPinnedSessionIds()
+    if (pinned.length === 0) return
+    const remote = getWorkspaceRemote()
+    if (remote === null || remote === undefined || typeof remote.unpinSession !== 'function') {
+      notify(tr('pinUnavailable') || '', false)
+      return
+    }
+    unpinBusy = true
+    let removed = 0
+    let lastError: unknown
+    try {
+      for (const sessionId of pinned) {
+        try {
+          const result = await remote.unpinSession({ sessionId })
+          if (result !== null && typeof result === 'object' && (result as any).ok === true) removed += 1
+          else lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
+        } catch (error) {
+          lastError = error
+        }
+      }
+    } finally {
+      unpinBusy = false
+    }
+    if (!pinPolicyAlive) return
+    if (removed > 0 && announceBlocked) notify(tr('pinBlockedToast') || '', true)
+    if (lastError !== undefined) notify(`${tr('pinUnpinFailed') || ''}: ${errorMessage(lastError)}`, false)
+    // A pin may have landed while the loop was running: handle it once more.
+    if (removed > 0 && store.getSnapshot().pinDisabled) {
+      const remaining = readPinnedSessionIds()
+      if (remaining.length > 0) {
+        setTimeout(() => {
+          if (pinPolicyAlive && store.getSnapshot().pinDisabled && !unpinBusy) void unpinAll(true)
+        }, 0)
+      }
+    }
+  }
+
+  const syncPinPolicy = (): void => {
+    if (disposed) return
+    const disabled = store.getSnapshot().pinDisabled === true
+    if (!disabled) {
+      removePinBlocker()
+      const stop = stopPinWatch
+      stopPinWatch = undefined
+      if (stop !== undefined) { try { stop() } catch { /* ignore */ } }
+      pinWasDisabled = false
+      return
+    }
+    installPinBlocker()
+    if (stopPinWatch === undefined) {
+      try {
+        const source = ctx.workspaces?.list
+        if (source !== undefined && typeof source.subscribe === 'function') {
+          stopPinWatch = source.subscribe(() => {
+            if (!pinPolicyAlive || !store.getSnapshot().pinDisabled || unpinBusy) return
+            if (readPinnedSessionIds().length > 0) void unpinAll(true)
+          })
+        }
+      } catch (error) {
+        console.warn('[session-later] pin watcher unavailable:', error)
+      }
+    }
+    if (!pinWasDisabled) {
+      pinWasDisabled = true
+      void unpinAll(false)
+    }
+  }
+
+  // The store is the single trigger: a toggle submitted here or synced from
+  // another window both converge through the authoritative Host state.
+  removeListeners.push(store.subscribe(syncPinPolicy))
+  syncPinPolicy()
+
   if (typeof BroadcastChannel !== 'undefined') {
     try {
       channel = new BroadcastChannel(`dsh-session-later:${REMOTE_NAMESPACE}`)
@@ -720,6 +913,11 @@ export async function apply(ctx: any): Promise<void> {
 
   ctx.effect(() => async () => {
     disposed = true
+    pinPolicyAlive = false
+    removePinBlocker()
+    const stopPin = stopPinWatch
+    stopPinWatch = undefined
+    if (stopPin !== undefined) { try { stopPin() } catch { /* ignore */ } }
     for (const remove of removeListeners.splice(0).reverse()) { try { remove() } catch { /* ignore */ } }
     for (const dispose of disposers.splice(0).reverse()) { try { dispose() } catch { /* ignore */ } }
     try { channel?.close() } catch { /* ignore */ }
