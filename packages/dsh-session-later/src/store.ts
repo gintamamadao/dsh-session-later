@@ -338,7 +338,8 @@ export class SessionLaterStore {
    * or soft-deleted) win; imported entries that collide are skipped. The
    * imported pin switch is intentionally ignored. Returns the merged state.
    */
-  importState(raw: unknown): Promise<LaterState> {
+  importState(raw: unknown, mode: 'merge' | 'replace' = 'merge'): Promise<LaterState> {
+    if (mode !== 'merge' && mode !== 'replace') return Promise.reject(new Error('导入模式无效'))
     let incoming: LaterState
     try {
       incoming = pruneRemoved(normalizeState(raw), Date.now())
@@ -346,6 +347,15 @@ export class SessionLaterStore {
       return Promise.reject(error)
     }
     return this.commit((state) => {
+      if (mode === 'replace') {
+        const next: LaterState = {
+          version: 1,
+          items: incoming.items,
+          ...(incoming.removed !== undefined && incoming.removed.length > 0 ? { removed: incoming.removed } : {}),
+          ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+        }
+        return sameState(state, next) ? state : next
+      }
       const ids = new Set<string>([
         ...state.items.map((item) => item.sessionId),
         ...(state.removed ?? []).map((item) => item.sessionId),
@@ -371,6 +381,34 @@ export class SessionLaterStore {
         ...(removed.length > 0 ? { removed } : {}),
       }
     })
+  }
+
+  /** Permanently delete one soft-deleted entry. */
+  deleteRemoved(sessionId: string): Promise<LaterState> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+      return Promise.reject(new Error('会话 ID 无效'))
+    }
+    return this.commit((state) => {
+      const removed = state.removed ?? []
+      if (!removed.some((item) => item.sessionId === sessionId)) return state
+      const kept = removed.filter((item) => item.sessionId !== sessionId)
+      const { removed: _old, ...rest } = state
+      return { ...rest, ...(kept.length > 0 ? { removed: kept } : {}) }
+    })
+  }
+
+  /** Permanently delete every soft-deleted entry. */
+  clearRemoved(): Promise<LaterState> {
+    return this.commit((state) => {
+      if (state.removed === undefined || state.removed.length === 0) return state
+      const { removed: _old, ...rest } = state
+      return rest
+    })
+  }
+
+  /** Purge soft-deleted entries whose 30-day retention window has elapsed. */
+  pruneExpired(): Promise<LaterState> {
+    return this.commit((state) => state)
   }
 
   close(): Promise<void> {

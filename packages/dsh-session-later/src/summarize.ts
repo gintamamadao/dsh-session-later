@@ -137,9 +137,6 @@ export async function generateSummary(ctx: any, sessionId: string): Promise<stri
     model: selection.model,
     maxTokens: 200,
   }
-  if (typeof selection.reasoningEffort === 'string' && selection.reasoningEffort.length > 0) {
-    callConfig.reasoningEffort = selection.reasoningEffort
-  }
   const call = await llm.prepareCall(callConfig, signal)
   let text = ''
   for await (const chunk of call.stream({

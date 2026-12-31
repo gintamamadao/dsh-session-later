@@ -1,6 +1,9 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { apply } from '../src/index.js'
+import { HOST_API_VERSION } from '../src/shared.js'
+
+const V = HOST_API_VERSION
 
 /** A real Cordis root context with an in-memory stand-in for DSH's JSON KV backend. */
 function createHost(initial: unknown = null, extraServices: Record<string, unknown> = {}) {
@@ -67,26 +70,26 @@ describe('Host service in a real Cordis context', () => {
     expect(typeof service.importState).toBe('function')
     expect(service.typertRemote).toMatchObject({ serviceKey: 'sessionLater', namespace: 'sessionLater' })
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 0 })
-    expect(service.getState()).toEqual({ version: 1, items: [], api: 3 })
+    expect(service.getState()).toEqual({ version: 1, items: [], api: 4 })
 
-    const marked = await service.setLater('session-alpha', true)
+    const marked = await service.setLater('session-alpha', true, V)
     expect(marked.items).toHaveLength(1)
     expect(marked.items[0].sessionId).toBe('session-alpha')
     expect(host.read()).toEqual(marked)
 
     // Idempotent re-mark keeps one entry.
-    expect(await service.setLater('session-alpha', true)).toEqual(marked)
+    expect(await service.setLater('session-alpha', true, V)).toEqual(marked)
 
     // Removing is a soft delete: the entry moves to the recycle bin.
-    const removed = await service.setLater('session-alpha', false)
+    const removed = await service.setLater('session-alpha', false, V)
     expect(removed.items).toEqual([])
     expect(removed.removed).toEqual([expect.objectContaining({ sessionId: 'session-alpha' })])
-    expect(service.getState()).toMatchObject({ version: 1, items: [], api: 3 })
+    expect(service.getState()).toMatchObject({ version: 1, items: [], api: 4 })
 
     // A storage failure rejects the method and leaves the visible state untouched.
-    await service.setLater('session-beta', true)
+    await service.setLater('session-beta', true, V)
     host.failNextWrite()
-    await expect(service.setLater('session-gamma', true)).rejects.toThrow('disk full')
+    await expect(service.setLater('session-gamma', true, V)).rejects.toThrow('disk full')
     expect(service.getState().items.map((item: any) => item.sessionId)).toEqual(['session-beta'])
 
     await fiber.dispose()
@@ -99,8 +102,8 @@ describe('Host service in a real Cordis context', () => {
     const fiber = first.ctx.plugin({ name: 'host-test-pin-1', apply })
     await settle()
     const service = first.ctx.get('sessionLater') as any
-    await service.setLater('marked', true)
-    expect(await service.setPinDisabled(true)).toMatchObject({ version: 1, pinDisabled: true })
+    await service.setLater('marked', true, V)
+    expect(await service.setPinDisabled(true, V)).toMatchObject({ version: 1, pinDisabled: true })
     expect(service.getState().pinDisabled).toBe(true)
     expect(service.getState().items.map((item: any) => item.sessionId)).toEqual(['marked'])
     expect(first.read()).toMatchObject({ version: 1, pinDisabled: true })
@@ -113,9 +116,9 @@ describe('Host service in a real Cordis context', () => {
     await settle()
     const reopened = second.ctx.get('sessionLater') as any
     expect(reopened.getState()).toMatchObject({ pinDisabled: true, items: [{ sessionId: 'marked' }] })
-    expect(await reopened.setPinDisabled(false)).not.toHaveProperty('pinDisabled')
+    expect(await reopened.setPinDisabled(false, V)).not.toHaveProperty('pinDisabled')
     expect(reopened.getState().items).toHaveLength(1)
-    await expect(reopened.setPinDisabled(1)).rejects.toThrow('布尔值')
+    await expect(reopened.setPinDisabled(1, V)).rejects.toThrow('布尔值')
     await fiber2.dispose()
   })
 
@@ -125,17 +128,17 @@ describe('Host service in a real Cordis context', () => {
     await settle()
     const service = first.ctx.get('sessionLater') as any
     expect(typeof service.setTags).toBe('function')
-    await service.setLater('session-tags', true)
-    const tagged = await service.setTags('session-tags', [' 工作 ', '#等待', '工作'])
+    await service.setLater('session-tags', true, V)
+    const tagged = await service.setTags('session-tags', [' 工作 ', '#等待', '工作'], V)
     expect(tagged.items[0].tags).toEqual(['工作', '等待'])
     expect(first.read()).toMatchObject({ items: [{ sessionId: 'session-tags', tags: ['工作', '等待'] }] })
-    await expect(service.setTags('unknown', ['x'])).rejects.toThrow('未标记为稍后')
-    await expect(service.setTags('session-tags', ['1', '2', '3', '4', '5', '6'])).rejects.toThrow('最多 5 个标签')
+    await expect(service.setTags('unknown', ['x'], V)).rejects.toThrow('未标记为稍后')
+    await expect(service.setTags('session-tags', ['1', '2', '3', '4', '5', '6'], V)).rejects.toThrow('最多 5 个标签')
     expect(typeof service.renameTag).toBe('function')
     expect(typeof service.deleteTag).toBe('function')
-    await service.renameTag('工作', '项目')
+    await service.renameTag('工作', '项目', V)
     expect(service.getState().items[0].tags).toEqual(['项目', '等待'])
-    await service.deleteTag('等待')
+    await service.deleteTag('等待', V)
     expect(service.getState().items[0].tags).toEqual(['项目'])
     await fiber.dispose()
     await settle()
@@ -145,7 +148,7 @@ describe('Host service in a real Cordis context', () => {
     const first = createHost()
     const fiber = first.ctx.plugin({ name: 'host-test-1', apply })
     await settle()
-    await (first.ctx.get('sessionLater') as any).setLater('persisted', true)
+    await (first.ctx.get('sessionLater') as any).setLater('persisted', true, V)
     const saved = first.read()
     await fiber.dispose()
     await settle()
@@ -225,21 +228,22 @@ describe('Host service in a real Cordis context', () => {
     const fiber = host.ctx.plugin({ name: 'host-test-summary', apply })
     await settle()
     const service = host.ctx.get('sessionLater') as any
-    await service.setLater('session-s', true)
-    const result = await service.summarize('session-s')
+    await service.setLater('session-s', true, V)
+    const result = await service.summarize('session-s', V)
     expect(result).toEqual({ summary: '摘要内容' })
     expect(captured).toHaveLength(1)
-    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', reasoningEffort: 'low', maxTokens: 200 })
+    expect(captured[0]).toMatchObject({ provider: 'deepseek', model: 'chat', maxTokens: 200 })
+    expect(captured[0]).not.toHaveProperty('reasoningEffort')
     const prompt = captured[0].messages[0].content[0].text
     expect(prompt).toContain('消息1')
     expect(prompt).toContain('消息6')
     expect(prompt).not.toContain('消息7')
     expect(prompt).not.toContain('工具结果')
 
-    const saved = await service.setSummary('session-s', result.summary)
+    const saved = await service.setSummary('session-s', result.summary, V)
     expect(saved.items[0].summary).toBe('摘要内容')
     expect(host.read()).toMatchObject({ items: [{ sessionId: 'session-s', summary: '摘要内容' }] })
-    await expect(service.summarize('not-marked')).rejects.toThrow('未标记为稍后')
+    await expect(service.summarize('not-marked', V)).rejects.toThrow('未标记为稍后')
     await fiber.dispose()
     await settle()
   })
@@ -249,7 +253,7 @@ describe('Host service in a real Cordis context', () => {
     const fiber = host.ctx.plugin({ name: 'host-test-import', apply })
     await settle()
     const service = host.ctx.get('sessionLater') as any
-    await service.setLater('local', true)
+    await service.setLater('local', true, V)
     const merged = await service.importState({
       version: 1,
       items: [
@@ -257,10 +261,51 @@ describe('Host service in a real Cordis context', () => {
         { sessionId: 'imported', markedAt: 5, tags: ['导入'] },
       ],
       pinDisabled: true,
-    })
+    }, 'merge', V)
     expect(merged.items.map((item: any) => item.sessionId)).toEqual(['local', 'imported'])
     expect(merged.items[0].tags).toBeUndefined()
     expect(merged.pinDisabled).toBeUndefined()
+    await fiber.dispose()
+    await settle()
+  })
+
+  it('rejects writes from a stale or unversioned client without touching storage', async () => {
+    const host = createHost()
+    const fiber = host.ctx.plugin({ name: 'host-test-stale-client', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    await expect(service.setLater('s', true, V - 1)).rejects.toThrow('插件已更新')
+    await expect(service.setLater('s', true, undefined)).rejects.toThrow('插件已更新')
+    await expect(service.setSummary('s', 'x', V - 1)).rejects.toThrow('插件已更新')
+    await expect(service.importState({ version: 1, items: [] }, 'merge', V - 1)).rejects.toThrow('插件已更新')
+    expect(host.read()).toBeNull()
+    expect(service.getState().items).toEqual([])
+    await fiber.dispose()
+    await settle()
+  })
+
+  it('supports replace import and permanent recycle-bin deletions through the service', async () => {
+    const host = createHost()
+    const fiber = host.ctx.plugin({ name: 'host-test-removed', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    await service.setLater('a', true, V)
+    await service.setPinDisabled(true, V)
+    await service.importState({
+      version: 1,
+      items: [{ sessionId: 'b', markedAt: 2 }],
+      removed: [{ sessionId: 'c', markedAt: 3, removedAt: Date.now() }],
+    }, 'replace', V)
+    expect(service.getState()).toMatchObject({
+      items: [{ sessionId: 'b', markedAt: 2 }],
+      removed: [expect.objectContaining({ sessionId: 'c' })],
+      pinDisabled: true,
+    })
+    expect((await service.deleteRemoved('c', V)).removed).toBeUndefined()
+    await service.setLater('b', false, V)
+    const cleared = await service.clearRemoved(V)
+    expect(cleared.removed).toBeUndefined()
+    expect(cleared.items).toEqual([])
     await fiber.dispose()
     await settle()
   })

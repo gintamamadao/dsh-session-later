@@ -13,6 +13,7 @@ import {
   normalizeSummaryText,
   normalizeTagList,
   normalizeTagText,
+  planImport,
   recoverState,
   sameState,
 } from '../src/shared.js'
@@ -521,6 +522,68 @@ describe('SessionLaterStore', () => {
     await expect(store.importState(incoming)).rejects.toThrow('上限')
     expect(store.snapshot().removed).toHaveLength(6000)
     await store.close()
+  })
+
+  it('replaces the imported state while keeping the local pin switch, and rejects an invalid mode', async () => {
+    const { store } = await openStore()
+    await store.setLater('keep', true, 100)
+    await store.setPinDisabled(true)
+    const replaced = await store.importState({
+      version: 1,
+      items: [{ sessionId: 'new', markedAt: 200, tags: ['导入'] }],
+      removed: [{ sessionId: 'trash', markedAt: 1, removedAt: Date.now() }],
+      pinDisabled: false,
+    }, 'replace')
+    expect(replaced).toMatchObject({
+      items: [{ sessionId: 'new', markedAt: 200, tags: ['导入'] }],
+      removed: [expect.objectContaining({ sessionId: 'trash' })],
+      pinDisabled: true,
+    })
+    await expect(store.importState({ version: 1, items: [] }, 'bogus' as any)).rejects.toThrow('导入模式无效')
+    await store.close()
+  })
+
+  it('permanently deletes recycle-bin entries individually or all at once, and prunes expired ones', async () => {
+    const { store } = await openStore()
+    const now = Date.now()
+    await store.setLater('a', true, now)
+    await store.setLater('b', true, now)
+    await store.setLater('c', true, now)
+    await store.setLater('a', false, now)
+    await store.setLater('b', false, now)
+    await store.setLater('c', false, now)
+    expect(store.snapshot().removed?.map((item) => item.sessionId)).toEqual(['c', 'b', 'a'])
+    const one = await store.deleteRemoved('b')
+    expect(one.removed?.map((item) => item.sessionId)).toEqual(['c', 'a'])
+    expect((await store.deleteRemoved('b')).removed?.map((item) => item.sessionId)).toEqual(['c', 'a'])
+    const cleared = await store.clearRemoved()
+    expect(cleared.removed).toBeUndefined()
+    expect(cleared.items).toEqual([])
+    // Expired entries: restore one manually aged entry, then pruneExpired.
+    const backend = new MemoryBackend()
+    backend.saved = {
+      version: 1,
+      items: [],
+      removed: [{ sessionId: 'old', markedAt: 1, removedAt: now - REMOVED_RETENTION_MS - 1 }],
+    }
+    const aged = await SessionLaterStore.open(backend)
+    expect(aged.snapshot().removed).toBeUndefined()
+    await aged.close()
+    await store.close()
+  })
+
+  it('plans a merge import without mutating state', () => {
+    const current = {
+      version: 1 as const,
+      items: [{ sessionId: 'a', markedAt: 1 }],
+      removed: [{ sessionId: 'gone', markedAt: 2, removedAt: 3 }],
+    }
+    const incoming = {
+      version: 1 as const,
+      items: [{ sessionId: 'a', markedAt: 9 }, { sessionId: 'b', markedAt: 9 }],
+      removed: [{ sessionId: 'gone', markedAt: 9, removedAt: 9 }, { sessionId: 'c', markedAt: 9, removedAt: 9 }],
+    }
+    expect(planImport(current, incoming)).toEqual({ added: 2, skipped: 2 })
   })
 
   it('keeps the previous state when the storage write fails', async () => {

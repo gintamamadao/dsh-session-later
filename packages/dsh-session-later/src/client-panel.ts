@@ -1,9 +1,16 @@
 import React from 'react'
 import {
+  MAX_IMPORT_FILE_BYTES,
+  MAX_SUMMARY_LENGTH,
   MAX_TAG_LENGTH,
   MAX_TAGS_PER_SESSION,
   REMOVED_RETENTION_DAYS,
+  normalizeState,
+  normalizeSummaryText,
   normalizeTagText,
+  planImport,
+  pruneRemoved,
+  type LaterState,
 } from './shared.js'
 import {
   LaterClientStore,
@@ -153,6 +160,14 @@ export function LaterPanel(props: any): React.ReactNode {
   const [managerError, setManagerError] = React.useState<string | null>(null)
   const [deleteConfirmKey, setDeleteConfirmKey] = React.useState<string | null>(null)
   const [showRemoved, setShowRemoved] = React.useState(false)
+  const [editingSummaryId, setEditingSummaryId] = React.useState<string | null>(null)
+  const [summaryDraft, setSummaryDraft] = React.useState('')
+  const [summaryError, setSummaryError] = React.useState<string | null>(null)
+  const [pendingImport, setPendingImport] = React.useState<{ incoming: LaterState; added: number; skipped: number; fileName: string } | null>(null)
+  const [confirmReplaceImport, setConfirmReplaceImport] = React.useState(false)
+  const [lastRemovedUndo, setLastRemovedUndo] = React.useState<{ sessionId: string; title: string } | null>(null)
+  const [confirmDeleteRemovedId, setConfirmDeleteRemovedId] = React.useState<string | null>(null)
+  const [confirmClearRemoved, setConfirmClearRemoved] = React.useState(false)
   const composingRef = React.useRef(false)
   const tagButtonsRef = React.useRef<Record<string, HTMLButtonElement | null>>({})
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -177,13 +192,18 @@ export function LaterPanel(props: any): React.ReactNode {
     () => filterRows(allRows, query, activeTagKeys, activeUntagged),
     [allRows, query, activeTagKeys, activeUntagged],
   )
+  const visibleRemovedRows = React.useMemo<LaterRow[]>(
+    () => filterRows(removedRows, query, activeTagKeys, activeUntagged),
+    [removedRows, query, activeTagKeys, activeUntagged],
+  )
   const lang: Lang = tr('__lang') === 'en' ? 'en' : 'zh'
   // Keep relative times fresh while the panel stays open for a long time.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
+    if (snapshot.items.length === 0 && snapshot.removed.length === 0) return
     const timer = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [snapshot.items.length === 0 && snapshot.removed.length === 0])
   const total = snapshot.items.length
   const filtersActive = query.trim().length > 0 || activeTagKeys.length > 0 || activeUntagged
   const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds])
@@ -200,6 +220,25 @@ export function LaterPanel(props: any): React.ReactNode {
       setTagError(null)
     }
   }, [snapshot.items, editingSessionId])
+
+  // Close the summary editor if its row disappears (removed here or in another window).
+  React.useEffect(() => {
+    if (editingSummaryId === null) return
+    if (!snapshot.items.some((item) => item.sessionId === editingSummaryId)) {
+      setEditingSummaryId(null)
+      setSummaryDraft('')
+      setSummaryError(null)
+    }
+  }, [snapshot.items, editingSummaryId])
+
+  // Drop the inline undo prompt once the session is neither active nor in the recycle bin.
+  React.useEffect(() => {
+    if (lastRemovedUndo === null) return
+    const id = lastRemovedUndo.sessionId
+    const present = snapshot.items.some((item) => item.sessionId === id)
+      || snapshot.removed.some((item) => item.sessionId === id)
+    if (!present) setLastRemovedUndo(null)
+  }, [snapshot.items, snapshot.removed, lastRemovedUndo])
 
   // Drop selections for rows that disappeared (removed here or in another window).
   React.useEffect(() => {
@@ -403,6 +442,10 @@ export function LaterPanel(props: any): React.ReactNode {
     const file = input.files && input.files[0] ? input.files[0] : null
     if (file === null) return
     input.value = ''
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      notify(t('importTooLarge'), false)
+      return
+    }
     const readText = typeof file.text === 'function'
       ? file.text()
       : new Promise<string>((resolve, reject) => {
@@ -419,20 +462,77 @@ export function LaterPanel(props: any): React.ReactNode {
         notify(t('importInvalid'), false)
         return
       }
-      const currentBefore = store.getSnapshot()
-      const before = new Set([
-        ...currentBefore.items.map((item: { sessionId: string }) => item.sessionId),
-        ...currentBefore.removed.map((item: { sessionId: string }) => item.sessionId),
-      ])
-      void store.importState(parsed).then((ok: boolean) => {
-        if (!ok) return
-        const current = store.getSnapshot()
-        const after = [...current.items, ...current.removed]
-        const added = after.filter((item) => !before.has(item.sessionId)).length
-        notify(fill(t('importDoneToast'), { added }), true)
-      })
+      let normalized: LaterState
+      try {
+        normalized = pruneRemoved(normalizeState(parsed), Date.now())
+      } catch (error) {
+        notify(errorMessage(error), false)
+        return
+      }
+      const plan = planImport(store.exportState(), normalized)
+      setConfirmReplaceImport(false)
+      setPendingImport({ incoming: normalized, added: plan.added, skipped: plan.skipped, fileName: file.name })
     }, (error) => {
       notify(errorMessage(error), false)
+    })
+  }
+  const confirmImport = (mode: 'merge' | 'replace'): void => {
+    const pending = pendingImport
+    if (pending === null) return
+    if (mode === 'replace' && !confirmReplaceImport) {
+      setConfirmReplaceImport(true)
+      return
+    }
+    void store.importState(pending.incoming, mode).then((ok: boolean) => {
+      if (!ok) return
+      setPendingImport(null)
+      setConfirmReplaceImport(false)
+      if (mode === 'replace') {
+        notify(fill(t('importReplacedToast'), { count: pending.added + pending.skipped }), true)
+      } else {
+        notify(fill(t('importDoneToast'), { added: pending.added }), true)
+      }
+    })
+  }
+  const openSummaryEditor = (row: LaterRow): void => {
+    setEditingSessionId(null)
+    setEditingSummaryId(row.sessionId)
+    setSummaryDraft(row.summary)
+    setSummaryError(null)
+  }
+  const closeSummaryEditor = (): void => {
+    setEditingSummaryId(null)
+    setSummaryDraft('')
+    setSummaryError(null)
+  }
+  const saveSummary = (row: LaterRow): void => {
+    let next: string
+    try {
+      next = normalizeSummaryText(summaryDraft)
+    } catch {
+      setSummaryError(fill(t('summaryInvalid'), { max: MAX_SUMMARY_LENGTH }))
+      return
+    }
+    setSummaryError(null)
+    void store.setSummary(row.sessionId, next).then((ok: boolean) => {
+      if (ok) closeSummaryEditor()
+    })
+  }
+  const clearSummary = (row: LaterRow): void => {
+    setSummaryError(null)
+    void store.setSummary(row.sessionId, '').then((ok: boolean) => {
+      if (!ok) return
+      closeSummaryEditor()
+      notify(t('summaryClearedToast'), true)
+    })
+  }
+  const undoRemove = (): void => {
+    const pending = lastRemovedUndo
+    if (pending === null) return
+    void store.setLater(pending.sessionId, true).then((ok: boolean) => {
+      if (!ok) return
+      setLastRemovedUndo(null)
+      notify(t('removedToast'), true)
     })
   }
   const saveTagRename = (): void => {
@@ -500,7 +600,13 @@ export function LaterPanel(props: any): React.ReactNode {
     body = h('div', { className: 'dsl-empty' },
       h('div', { className: 'dsl-empty-icon', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 26 })),
       h('p', { className: 'dsl-empty-title' }, t('emptyTitle')),
-      h('p', { className: 'dsl-empty-hint' }, t('emptyHint')))
+      h('p', { className: 'dsl-empty-hint' }, t('emptyHint')),
+      snapshot.removed.length > 0 && !showRemoved
+        ? h('button', {
+          type: 'button', className: 'dsl-text-button', style: { marginTop: 10 },
+          onClick: () => setShowRemoved(true),
+        }, fill(t('viewRemoved'), { count: snapshot.removed.length }))
+        : null)
   } else if (rows.length === 0) {
     body = h('div', { className: 'dsl-empty' },
       h('p', { className: 'dsl-empty-title' }, t('noMatches')),
@@ -587,7 +693,7 @@ export function LaterPanel(props: any): React.ReactNode {
             'aria-label': fill(t('removeLabel'), {
               action: t(row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary'), title,
             }),
-            disabled: summarizing || pending || snapshot.phase !== 'ready',
+            disabled: summarizing || pending || row.missing || snapshot.phase !== 'ready',
             onClick: (event: React.MouseEvent) => {
               event.preventDefault()
               event.stopPropagation()
@@ -597,6 +703,20 @@ export function LaterPanel(props: any): React.ReactNode {
               })
             },
           }, summarizing ? t('summarizing') : t(row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary')),
+          h('button', {
+            type: 'button',
+            className: 'dsl-text-button dsl-edit-summary-btn',
+            title: t('editSummary'),
+            'aria-label': fill(t('removeLabel'), { action: t('editSummary'), title }),
+            'aria-expanded': editingSummaryId === row.sessionId ? 'true' : 'false',
+            disabled: pending || snapshot.phase !== 'ready',
+            onClick: (event: React.MouseEvent) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (editingSummaryId === row.sessionId) closeSummaryEditor()
+              else openSummaryEditor(row)
+            },
+          }, t('editSummary')),
           h('button', {
             type: 'button', className: 'dsl-icon-button dsl-tag-btn',
             ref: (element: HTMLButtonElement | null) => { tagButtonsRef.current[row.sessionId] = element },
@@ -621,6 +741,7 @@ export function LaterPanel(props: any): React.ReactNode {
             onClick: () => {
               void store.setLater(row.sessionId, false).then((ok: boolean) => {
                 if (!ok) return
+                setLastRemovedUndo({ sessionId: row.sessionId, title })
                 notify(t('unmarkedToast'), true)
                 // The removed row owned the focus; return it to a stable place
                 // inside the panel instead of letting it fall to <body>.
@@ -697,6 +818,45 @@ export function LaterPanel(props: any): React.ReactNode {
         tagError !== null
           ? h('p', { className: 'dsl-tag-error', role: 'alert' }, tagError)
           : null)
+        : null,
+      editingSummaryId === row.sessionId
+        ? h('div', {
+          className: 'dsl-summary-editor',
+          onClick: (event: React.MouseEvent) => event.stopPropagation(),
+        },
+        h('textarea', {
+          className: 'dsl-summary-input', value: summaryDraft, rows: 2, maxLength: MAX_SUMMARY_LENGTH,
+          'aria-label': t('summaryLabel'),
+          disabled: pending || snapshot.phase !== 'ready',
+          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+            setSummaryDraft(event.target.value)
+            setSummaryError(null)
+          },
+          onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              closeSummaryEditor()
+            }
+          },
+        }),
+        h('span', { className: 'dsl-tag-count', 'aria-hidden': 'true' }, `${Array.from(summaryDraft).length}/${MAX_SUMMARY_LENGTH}`),
+        h('button', {
+          type: 'button', className: 'dsl-text-button',
+          disabled: pending || snapshot.phase !== 'ready',
+          onClick: () => saveSummary(row),
+        }, t('saveSummary')),
+        h('button', {
+          type: 'button', className: 'dsl-text-button',
+          disabled: pending || snapshot.phase !== 'ready',
+          onClick: () => clearSummary(row),
+        }, t('clearSummary')),
+        h('button', {
+          type: 'button', className: 'dsl-text-button',
+          onClick: closeSummaryEditor,
+        }, t('cancelTagRename')),
+        summaryError !== null
+          ? h('p', { className: 'dsl-tag-error', role: 'alert' }, summaryError)
+          : null)
         : null)
     }))
   }
@@ -752,48 +912,125 @@ export function LaterPanel(props: any): React.ReactNode {
       }, showRemoved ? t('removedHide') : fill(t('removedToggle'), { count: snapshot.removed.length })))
     : null
 
-  const removedSection = showRemoved && removedRows.length > 0
-    ? h('section', { className: 'dsl-removed', 'aria-label': t('removedHide') },
-      h('p', { className: 'dsl-removed-hint' }, fill(t('removedHint'), { days: REMOVED_RETENTION_DAYS })),
-      h('ul', { className: 'dsl-list dsl-removed-list' }, removedRows.map((row) => {
-        const title = row.title || t('untitled')
-        const busy = snapshot.pending.has(row.sessionId)
-        const removedAt = row.removedAt ?? row.markedAt
-        return h('li', { key: row.sessionId, className: 'dsl-row dsl-removed-row' },
-          h('div', { className: 'dsl-row-line' },
-            h('span', { className: 'dsl-row-glyph', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 18 })),
-            h('span', { className: 'dsl-row-body' },
-              h('span', { className: 'dsl-row-title' }, title),
-              h('span', { className: 'dsl-row-meta' },
-                h('span', { className: 'dsl-workspace' }, row.workspace || t('workspaceUnknown')),
-                h('span', { 'aria-hidden': 'true' }, '·'),
-                h('span', { style: { whiteSpace: 'nowrap' } }, fill('{prefix} {time}', {
-                  prefix: t('removedAtPrefix'), time: formatRelative(removedAt, now, lang),
-                }))),
-              row.tags.length > 0
-                ? h('span', { className: 'dsl-row-tags' },
-                  row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
-                    h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
-                : null,
-              row.summary.length > 0
-                ? h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary)
-                : null),
-            h('span', { className: 'dsl-row-side' },
-              h('button', {
-                type: 'button', className: 'dsl-text-button dsl-restore-btn',
-                title: t('restore'),
-                'aria-label': fill(t('restoreLabel'), { title }),
-                disabled: busy || snapshot.phase !== 'ready',
-                onClick: (event: React.MouseEvent) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  void store.setLater(row.sessionId, true).then((ok: boolean) => {
-                    if (ok) notify(t('removedToast'), true)
-                  })
-                },
-              }, t('restore')))))
-      })))
+  const undoNotice = lastRemovedUndo !== null
+    ? h('div', { className: 'dsl-banner', role: 'status' },
+      h('span', { className: 'dsl-banner-text' }, fill(t('removedUndoNotice'), { title: lastRemovedUndo.title })),
+      h('button', { type: 'button', className: 'dsl-action', onClick: undoRemove }, t('undoRemove')),
+      h('button', { type: 'button', className: 'dsl-action', onClick: () => setLastRemovedUndo(null) }, t('dismiss')))
     : null
+
+  const importPreview = pendingImport !== null
+    ? h('div', { className: 'dsl-banner dsl-import-preview', role: 'status' },
+      h('span', { className: 'dsl-banner-text' }, fill(t('importPreview'), {
+        file: pendingImport.fileName, added: pendingImport.added, skipped: pendingImport.skipped,
+      })),
+      h('button', {
+        type: 'button', className: 'dsl-action',
+        disabled: snapshot.importPending || snapshot.phase !== 'ready',
+        onClick: () => confirmImport('merge'),
+      }, t('importMerge')),
+      h('button', {
+        type: 'button', className: 'dsl-action',
+        disabled: snapshot.importPending || snapshot.phase !== 'ready',
+        onClick: () => confirmImport('replace'),
+      }, confirmReplaceImport
+        ? fill(t('importReplaceConfirm'), { count: pendingImport.added + pendingImport.skipped })
+        : t('importReplace')),
+      h('button', {
+        type: 'button', className: 'dsl-action',
+        onClick: () => { setPendingImport(null); setConfirmReplaceImport(false) },
+      }, t('bulkCancel')))
+    : null
+
+  const removedSection = (() => {
+    if (!showRemoved || removedRows.length === 0) return null
+    const clearButton = h('button', {
+      type: 'button', className: 'dsl-text-button dsl-removed-clear',
+      disabled: snapshot.removedPending || snapshot.phase !== 'ready',
+      onClick: () => {
+        if (!confirmClearRemoved) { setConfirmClearRemoved(true); return }
+        void store.clearRemoved().then((ok: boolean) => {
+          if (!ok) return
+          setConfirmClearRemoved(false)
+          setConfirmDeleteRemovedId(null)
+          setLastRemovedUndo(null)
+          notify(t('clearedRemovedToast'), true)
+        })
+      },
+    }, confirmClearRemoved
+      ? fill(t('confirmClearRemoved'), { count: snapshot.removed.length })
+      : t('clearRemoved'))
+    const head = h('div', { className: 'dsl-removed-head' },
+      h('p', { className: 'dsl-removed-hint' }, fill(t('removedHint'), { days: REMOVED_RETENTION_DAYS })),
+      clearButton)
+    if (visibleRemovedRows.length === 0) {
+      return h('section', { className: 'dsl-removed', 'aria-label': t('removedHint') },
+        head, h('p', { className: 'dsl-empty-hint' }, t('noMatches')))
+    }
+    const rowsUi = visibleRemovedRows.map((row) => {
+      const title = row.title || t('untitled')
+      const busy = snapshot.pending.has(row.sessionId)
+      const removedAt = row.removedAt ?? row.markedAt
+      const confirmingDelete = confirmDeleteRemovedId === row.sessionId
+      const restoreButton = h('button', {
+        type: 'button', className: 'dsl-text-button dsl-restore-btn',
+        title: t('restore'),
+        'aria-label': fill(t('restoreLabel'), { title }),
+        disabled: busy || snapshot.removedPending || snapshot.phase !== 'ready',
+        onClick: (event: React.MouseEvent) => {
+          event.preventDefault()
+          event.stopPropagation()
+          void store.setLater(row.sessionId, true).then((ok: boolean) => {
+            if (!ok) return
+            setConfirmDeleteRemovedId(null)
+            if (lastRemovedUndo?.sessionId === row.sessionId) setLastRemovedUndo(null)
+            notify(t('removedToast'), true)
+          })
+        },
+      }, t('restore'))
+      const deleteButton = h('button', {
+        type: 'button', className: 'dsl-text-button dsl-delete-removed',
+        title: confirmingDelete ? t('confirmDeleteRemoved') : t('deleteForever'),
+        'aria-label': fill(t('removeLabel'), {
+          action: t(confirmingDelete ? 'confirmDeleteRemoved' : 'deleteForever'), title,
+        }),
+        disabled: busy || snapshot.removedPending || snapshot.phase !== 'ready',
+        onClick: (event: React.MouseEvent) => {
+          event.preventDefault()
+          event.stopPropagation()
+          if (!confirmingDelete) { setConfirmDeleteRemovedId(row.sessionId); return }
+          void store.deleteRemoved(row.sessionId).then((ok: boolean) => {
+            if (!ok) return
+            setConfirmDeleteRemovedId(null)
+            notify(t('permanentlyDeletedToast'), true)
+          })
+        },
+      }, confirmingDelete ? t('confirmDeleteRemoved') : t('deleteForever'))
+      const side = h('span', { className: 'dsl-row-side' }, restoreButton, deleteButton)
+      const body = h('span', { className: 'dsl-row-body' },
+        h('span', { className: 'dsl-row-title' }, title),
+        h('span', { className: 'dsl-row-meta' },
+          h('span', { className: 'dsl-workspace' }, row.workspace || t('workspaceUnknown')),
+          h('span', { 'aria-hidden': 'true' }, '·'),
+          h('span', { style: { whiteSpace: 'nowrap' } }, fill('{prefix} {time}', {
+            prefix: t('removedAtPrefix'), time: formatRelative(removedAt, now, lang),
+          }))),
+        row.tags.length > 0
+          ? h('span', { className: 'dsl-row-tags' },
+            row.tags.map((tag) => h('span', { key: tag, className: 'dsl-tag', title: `#${tag}` },
+              h('span', { className: 'dsl-tag-text' }, `#${tag}`))))
+          : null,
+        row.summary.length > 0
+          ? h('span', { className: 'dsl-row-summary', title: row.summary }, row.summary)
+          : null)
+      const line = h('div', { className: 'dsl-row-line' },
+        h('span', { className: 'dsl-row-glyph', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 18 })),
+        body, side)
+      return h('li', { key: row.sessionId, className: 'dsl-row dsl-removed-row' }, line)
+    })
+    return h('section', { className: 'dsl-removed', 'aria-label': t('removedHint') },
+      head, h('ul', { className: 'dsl-list dsl-removed-list' }, rowsUi))
+  })()
 
   const dataActions = h('div', { className: 'dsl-data-actions', role: 'group', 'aria-label': t('dataActionsLabel') },
     h('button', {
@@ -971,6 +1208,8 @@ export function LaterPanel(props: any): React.ReactNode {
         : null,
       errorNotice,
       recoveryNotice,
+      undoNotice,
+      importPreview,
       body,
       removedSection,
       dataActions,

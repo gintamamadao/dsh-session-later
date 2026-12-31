@@ -64,14 +64,16 @@ function remoteApi(host: any, outdatedMessage: string): LaterApi {
       if (typeof api !== 'number' || api < HOST_API_VERSION) throw new Error(outdatedMessage)
       return value
     },
-    setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later),
-    setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled),
-    setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags),
-    renameTag: (from: string, to: string) => call('renameTag', from, to),
-    deleteTag: (tag: string) => call('deleteTag', tag),
-    setSummary: (sessionId: string, summary: string) => call('setSummary', sessionId, summary),
-    summarize: (sessionId: string) => call('summarize', sessionId),
-    importState: (state: unknown) => call('importState', state),
+    setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later, HOST_API_VERSION),
+    setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled, HOST_API_VERSION),
+    setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags, HOST_API_VERSION),
+    renameTag: (from: string, to: string) => call('renameTag', from, to, HOST_API_VERSION),
+    deleteTag: (tag: string) => call('deleteTag', tag, HOST_API_VERSION),
+    setSummary: (sessionId: string, summary: string) => call('setSummary', sessionId, summary, HOST_API_VERSION),
+    summarize: (sessionId: string) => call('summarize', sessionId, HOST_API_VERSION),
+    importState: (state: unknown, mode: 'merge' | 'replace' = 'merge') => call('importState', state, mode, HOST_API_VERSION),
+    deleteRemoved: (sessionId: string) => call('deleteRemoved', sessionId, HOST_API_VERSION),
+    clearRemoved: () => call('clearRemoved', HOST_API_VERSION),
   }
 }
 
@@ -88,6 +90,8 @@ const localSchema = (validate: (value: unknown) => boolean) => ({
 
 const stringSchema = () => localSchema((value) => typeof value === 'string' && value.length > 0)
 const booleanSchema = () => localSchema((value) => typeof value === 'boolean')
+const numberSchema = () => localSchema((value) => typeof value === 'number' && Number.isInteger(value) && value > 0)
+const importModeSchema = () => localSchema((value) => value === 'merge' || value === 'replace')
 const tagsSchema = () => localSchema((value) => {
   try {
     normalizeTagList(value)
@@ -161,6 +165,7 @@ const contribution = {
       parameters: [
         parameter('setLater', 'sessionId', stringSchema),
         parameter('setLater', 'later', booleanSchema),
+        parameter('setLater', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -172,6 +177,7 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('setPinDisabled', 'disabled', booleanSchema),
+        parameter('setPinDisabled', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -184,6 +190,7 @@ const contribution = {
       parameters: [
         parameter('setTags', 'sessionId', stringSchema),
         parameter('setTags', 'tags', tagsSchema),
+        parameter('setTags', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -196,6 +203,7 @@ const contribution = {
       parameters: [
         parameter('renameTag', 'from', stringSchema),
         parameter('renameTag', 'to', stringSchema),
+        parameter('renameTag', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -207,6 +215,7 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('deleteTag', 'tag', stringSchema),
+        parameter('deleteTag', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -219,6 +228,7 @@ const contribution = {
       parameters: [
         parameter('setSummary', 'sessionId', stringSchema),
         parameter('setSummary', 'summary', summaryTextSchema),
+        parameter('setSummary', 'version', numberSchema),
       ],
       result: stateCodec(),
     },
@@ -230,6 +240,7 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('summarize', 'sessionId', stringSchema),
+        parameter('summarize', 'version', numberSchema),
       ],
       result: strictCodec(`${PACKAGE_NAME}#Summary`, summaryResultSchema),
     },
@@ -241,6 +252,31 @@ const contribution = {
       invocation: { kind: 'direct' },
       parameters: [
         parameter('importState', 'state', stateSchema),
+        parameter('importState', 'mode', importModeSchema),
+        parameter('importState', 'version', numberSchema),
+      ],
+      result: stateCodec(),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/deleteRemoved`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'deleteRemoved',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('deleteRemoved', 'sessionId', stringSchema),
+        parameter('deleteRemoved', 'version', numberSchema),
+      ],
+      result: stateCodec(),
+    },
+    {
+      id: `${REMOTE_NAMESPACE}/clearRemoved`,
+      namespace: REMOTE_NAMESPACE,
+      service: REMOTE_NAMESPACE,
+      method: 'clearRemoved',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('clearRemoved', 'version', numberSchema),
       ],
       result: stateCodec(),
     },

@@ -2,7 +2,7 @@
 
 每次升级 DSH 或插件后按此回归，约 5 分钟。操作说明见 [GUIDE.md](./GUIDE.md)，设计与依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
 
-- 基线：DSH `0.4.0-rc.2`，插件 `0.5.0`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
+- 基线：DSH `0.4.0-rc.2`，插件 `0.6.0`（`engines.dsh: ^0.4.0-rc.2`）；Node.js 22+、pnpm 11
 - 升级前记录：旧 / 新 DSH 版本、插件版本 / 提交、profile 安装方式（本地 `link:` 或 npm）；保留可回退版本
 
 ## 1. 自动检查
@@ -16,7 +16,7 @@ pnpm test
 ```
 
 - [ ] 工作区只有预期改动（或干净）；类型检查通过
-- [ ] 全部 Vitest 通过：6 个文件 / 98 项
+- [ ] 全部 Vitest 通过
 - [ ] 构建产物包含关键标识（应输出非零）：
 
   ```bash
@@ -32,7 +32,7 @@ pnpm test
 ## 2. 加载与插槽
 
 - [ ] 插件管理器：`include:dsh-session-later` 为 `enabled: true`、`fiberPhase: "active"`；重载 / 安装结果为 `applied`，无相关 warning
-- [ ] **插件** 页显示「稍后」、版本 `0.5.0`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
+- [ ] **插件** 页显示「稍后」、版本 `0.6.0`、书签图标；侧栏「全局面板」有「稍后」入口（位于「插件市场」之后、「自动化任务」之前）
 - [ ] `cordis_inspect` 的 `Slots.listSubTree`：
   - `sidebar.workspaces.session.row.action`：`session-later`（order 150）active；开关关闭时只有原生 `pin`（order 200, priority 0），没有我们的 `pin` 影子项
   - `sidebar.session.row.trailing`：`session-later-marker`（35）active
@@ -65,8 +65,11 @@ pnpm test
 - [ ] 移出后在「最近移出（N）」展开可见该行（标题、移出时间、标签、简介），条目仍在 `session_later.json` 的 `removed` 中且带 `removedAt`；点「恢复」回到活跃列表，标签 / 简介 / 原 `markedAt` 一并带回，出现「已恢复到稍后」
 - [ ] 重新标记一个在「最近移出」中的会话：同样恢复原状态；超过 30 天后打开 / 写入时自动从 `removed` 清理
 - [ ] 每行有「生成简介」按钮；点击后显示「正在生成简介…」，成功后行内出现简介、按钮变「重新生成简介」并提示「已生成简介」；再次点击覆盖旧简介；失败保留旧简介并提示原因
+- [ ] 「编辑简介」展开行内编辑框：保存新简介（1–300 字）、超 300 字报错不改、清除简介后行内简介消失并提示「已清除简介」；失效行的「生成简介」按钮禁用
+- [ ] 单条移出后出现「已移出「标题」」提示，点「撤销」恢复且标签 / 简介仍在；「关闭」只收起提示
+- [ ] 「最近移出」内「永久删除」与「清空最近移出」均需二次确认（确认文案含数量）；确认后条目从 `removed` 中消失且不再显示；搜索与标签筛选作用于最近移出
 - [ ] 未配置可用模型 / 会话无文本内容时生成失败给出提示，不写空简介；生成期间仅该行按钮禁用，其它操作可用；对未标记会话调用 `summarize` 被拒绝
-- [ ] 面板底部「导出 JSON」下载文件，包含 `version`、`items`、可选 `removed` 与 `pinDisabled`；「导入 JSON」选择另一份导出文件后只新增本机不存在的会话并提示新增条数；非法 JSON / 未知版本被拒绝且不改状态；导入文件的 `pinDisabled` 不改变当前开关
+- [ ] 面板底部「导出 JSON」下载文件，包含 `version`、`items`、可选 `removed` 与 `pinDisabled`；「导入 JSON」选择文件后先显示「新增 X 条 / 跳过 Y 条」预览；「合并导入」只新增本机不存在的会话并提示新增条数；「替换现有数据」需二次确认「确认替换全部（N 条）」，确认后活跃与最近移出被替换；非法 JSON / 未知版本 / 超过 5 MB 被拒绝且不改状态；导入文件的 `pinDisabled` 不改变当前开关
 
 ### 3.3 标签
 
@@ -94,7 +97,8 @@ pnpm test
 - [ ] 归档一个已标记会话：仍在列表、带「已归档」、排在活跃之后；点击不打开并提示「该会话已归档；在侧栏恢复归档后可打开」；恢复归档后可正常打开
 - [ ] 手工制造失效项（仅在 DSH 停止时备份并向 `session_later.json` 的 `items` 加不存在的 `sessionId`）：显示「已失效」、排最后、点击提示「对应的会话已不在 DSH 中」、可 × 移出；测完恢复备份
 - [ ] Host 未挂载（服务未激活）：面板显示错误横幅；不显示空态 / 加载文案；无「重试」按钮；菜单项禁用；行内书签禁用；服务出现后自动恢复
-- [ ] Host 的 `getState` 缺少 `api` 或低于 `HOST_API_VERSION`（当前 3）：面板显示「Host 服务版本过旧，请重载插件以更新 Host 服务」；菜单禁用；Host 重载后「重试」/ focus 刷新即恢复
+- [ ] Host 的 `getState` 缺少 `api` 或低于 `HOST_API_VERSION`（当前 4）：面板显示「Host 服务版本过旧，请重载插件以更新 Host 服务」；菜单禁用；Host 重载后「重试」/ focus 刷新即恢复
+- [ ] 旧客户端写入保护：用旧版 Client（未带 `clientVersion`）或手工调用写方法并传 `version: 3`，Host 拒绝并提示「插件已更新，请刷新页面后再操作」，存储保持不变
 - [ ] 已连接但某次读取 / 写入失败：横幅显示错误可关闭；之后一次成功刷新自动清除
 - [ ] 已知版本局部损坏恢复：停止 DSH，在 `session_later.json` 备份后把一条 `items` 条目的 `markedAt` 改为负数（或加重复 `sessionId`）再启动：好条目仍在；原数据进入同目录 `session_later_backup_*.json`；面板顶部提示「已跳过 N 处损坏数据；原文件已备份为 …」并可关闭；刷新不再重复提示；Host 重启后不再重复恢复
 - [ ] 未知版本（`version: 2`）或顶层 `items` 非数组：Host 不激活并保持原文件不动；面板错误态
@@ -147,7 +151,7 @@ pnpm test
 - [ ] 导出文件含会话 ID、标签、简介与回收站条目，界面与文档提示妥善保管；导入不修改置顶开关、不覆盖已有条目
 - [ ] 写入失败 / 并发提交（故障注入或连点）：保留旧状态并提示，不崩溃、不热循环；同一会话在途时不可重复提交
 - [ ] `unpinSession` 失败：开关状态仍按 Host 为准，提示失败原因并可重试
-- [ ] 旧数据兼容：不含 `tags` / `summary` / `removed` 的旧文件可正常读取并继续使用；升级后刷新所有窗口（旧客户端写入会丢失 `tags` / `summary` / `removed` / `pinDisabled`）
+- [ ] 旧数据兼容：不含 `tags` / `summary` / `removed` 的旧文件可正常读取并继续使用；升级后刷新所有窗口（旧客户端写入会被 Host 拒绝并提示刷新，不再静默丢失字段）
 - [ ] 禁用 / 卸载插件：入口、菜单、徽标消失，会话不受影响，`session_later.json` 保留，重新启用后恢复；若开关曾开启，行内置顶按钮恢复，已取消的置顶不自动恢复
 
 ## 5. 升级后重点契约
@@ -165,14 +169,15 @@ pnpm test
 - [ ] `contextMenus.register` / `notify` 形状不变；原生 `session.pin` 仍无法由第三方移除（若未来提供官方 API，改用隐藏并删除限制说明）
 - [ ] `locale.register`（重复抛错、返回 disposer）、`bind`、`getLocale()/getSnapshot().active` 形状不变
 - [ ] `remote.$mount` 接受 `{ package, descriptors }`：
-  - 9 个描述符 id 为 `sessionLater/getState|setLater|setPinDisabled|setTags|renameTag|deleteTag|setSummary|summarize|importState`
-  - `getState` 返回 `{ ...LaterState, api: 3, recovery? }`；客户端校验 `api >= HOST_API_VERSION`
-- [ ] Host：`exports['./typert']` 的 `TYPERT` 有 9 个 invocation；`SessionLaterService` 继承 `TypertRemoteService` 并注册 `Remote` 标记；`static inject = ['storage', 'storage.backend.json', 'typert']`
+  - 11 个描述符 id 为 `sessionLater/getState|setLater|setPinDisabled|setTags|renameTag|deleteTag|setSummary|summarize|importState|deleteRemoved|clearRemoved`；写方法与 `summarize` 均带末尾 `version` 参数，`importState` 带 `mode` 参数
+  - `getState` 返回 `{ ...LaterState, api: 4, recovery? }`；客户端校验 `api >= HOST_API_VERSION`
+- [ ] Host：`exports['./typert']` 的 `TYPERT` 有 11 个 invocation；`SessionLaterService` 继承 `TypertRemoteService` 并注册 `Remote` 标记；`static inject = ['storage', 'storage.backend.json', 'typert']`；Host 每小时执行一次 `pruneExpired`
 - [ ] 存储：`kv.open({ name:'session_later', version:1, tables:[], hasGlobal:true })`、`loadAll()`、`setGlobal()`、`close()` 可用；`kv.open` 可再开 `session_later_backup_<time>_<rand>` 单元写备份；状态模型 `version:1`、可选 `tags`/`summary`/`removed`/`pinDisabled`
 - [ ] 摘要依赖（可选服务）：`ctx.get('sessionQuery').readSurface(sessionId)` 返回当前表面 `events`；`ctx.get('sessions').get(id).deriveMessages()` 可作回退；`ctx.get('agentDefaultModel').currentSelection()` 返回 `{ provider, model }`；`ctx.get('llm').prepareCall(config, signal)` 与 `call.stream(options)` 可用；缺失时仅简介功能报错，不影响其它入口
 - [ ] 依赖精确版本与 DSH 匹配（`cordis@4.3.0`、`dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`）；React 仍是 Client 唯一 external；`package.json` 的 `exports` / `dsh.bundle.patch` / `dsh.client` 字段仍被识别
 - [ ] 主题 token 未更名；`ctx.effect` 等清理语义未变，卸载 / HMR 后插槽、菜单、Remote、监听与 locale 全部释放
 - [ ] 新增 Remote 后需重载 Host（仅热重载 Client 会 404）；`engines.dsh` 与本文基线同步更新
+- [ ] 本版本（`0.5.0 → 0.6.0`）新增 Remote 与参数，**必须完全退出并重开 DSH** 才能刷新 DSH 进程缓存的 Typert 描述符；只重载插件会出现 `unexpected "version"` / 找不到新方法
 
 ## 6. 常见故障速查
 
@@ -203,7 +208,8 @@ pnpm test
 | 批量加标签整批没生效 | 是否有选中会话已满 5 个（整批不执行）；逐条失败看各条提示 |
 | 标签管理没反应 | 是否 `tagPending`；新名称是否合法；`renameTag` / `deleteTag` 与 Host 版本是否匹配 |
 | 开关与其它窗口不一致 | `BroadcastChannel` / focus 是否触发 `refresh`；`pinDisabled` 是否落盘；`setPinDisabled` 是否成功 |
-| 面板提示 Host 版本过旧（升级后） | Host 仍为旧构建：新 Remote 共 9 个、`api` 应为 3；重载 Host 插件或重启 DSH |
+| 面板提示 Host 版本过旧（升级后） | Host 仍为旧构建：新 Remote 共 11 个、`api` 应为 4；重载 Host 插件或重启 DSH |
+| 旧窗口操作后提示「插件已更新，请刷新页面后再操作」 | 旧 Client 的写入被 Host 的 `clientVersion` 校验拒绝；刷新该窗口或重启 DSH |
 | 「生成简介」一直转 / 报错 | 该会话是否仍在活跃列表；Host 是否提供 `sessionQuery` / `llm` / `agentDefaultModel`；模型配置与网络是否可用；是否没有用户 / 助手文本消息；看 Toast / 横幅错误 |
 | 「生成简介」内容不对 | 只取前 6 条用户 / 助手消息（忽略工具 / 系统消息），每条截断 1200 码点；模型输出本身可能不准确，可重新生成 |
 | 移出后找不到 / 恢复不了 | 条目是否在 `removed` 中；是否已超过 30 天被清理；本机是否有更新的导入 / 旧窗口覆盖；`setLater(id, true)` 是否成功 |

@@ -35,14 +35,14 @@ dsh-session-later/
 ```bash
 pnpm install --frozen-lockfile
 pnpm typecheck     # 自动构建后检查源码与测试
-pnpm test          # 自动构建后运行 6 个测试文件 / 98 项
+pnpm test          # 自动构建后运行全部 Vitest
 ```
 
 需要 Node.js 22+、pnpm 11。`dist/` 由构建脚本生成、不入库；CI 在 push / PR 时执行同样的检查与 `npm pack --dry-run`。测试说明见 [ARCHITECTURE](packages/dsh-session-later/ARCHITECTURE.md#11-测试与-ci)。
 
 ## 发布状态
 
-- 当前工作区版本：`0.5.0`（尚未发布）；GitHub 仓库已公开。
+- 当前工作区版本：`0.6.0`（尚未发布）；GitHub 仓库已公开。
 - npm：[`dsh-session-later`](https://www.npmjs.com/package/dsh-session-later) 已发布，`latest` = `0.4.1`。
 - 市场收录尚未提交；后续发布步骤见 `.local/PUBLISHING.md`（不入库），发布检查见 [AGENTS.md](AGENTS.md)。
 

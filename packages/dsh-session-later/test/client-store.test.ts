@@ -29,7 +29,9 @@ class FakeApi implements LaterApi {
     items: [{ sessionId, markedAt: 1000, ...(summary.length > 0 ? { summary } : {}) }],
   })
   summarizeImpl: (sessionId: string) => Promise<unknown> = async () => ({ summary: '一段会话摘要' })
-  importStateImpl: (state: unknown) => Promise<unknown> = async (value) => value
+  importStateImpl: (state: unknown, mode: 'merge' | 'replace') => Promise<unknown> = async (value) => value
+  deleteRemovedImpl: (sessionId: string) => Promise<unknown> = async () => ({ version: 1, items: [] })
+  clearRemovedImpl: () => Promise<unknown> = async () => ({ version: 1, items: [] })
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
   setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
@@ -38,7 +40,9 @@ class FakeApi implements LaterApi {
   deleteTag(tag: string) { this.calls.push(`deleteTag:${tag}`); return this.deleteTagImpl(tag) }
   setSummary(sessionId: string, summary: string) { this.calls.push(`setSummary:${sessionId}:${summary}`); return this.setSummaryImpl(sessionId, summary) }
   summarize(sessionId: string) { this.calls.push(`summarize:${sessionId}`); return this.summarizeImpl(sessionId) }
-  importState(state: unknown) { this.calls.push('importState'); return this.importStateImpl(state) }
+  importState(state: unknown, mode: 'merge' | 'replace' = 'merge') { this.calls.push(`importState:${mode}`); return this.importStateImpl(state, mode) }
+  deleteRemoved(sessionId: string) { this.calls.push(`deleteRemoved:${sessionId}`); return this.deleteRemovedImpl(sessionId) }
+  clearRemoved() { this.calls.push('clearRemoved'); return this.clearRemovedImpl() }
 }
 
 describe('LaterClientStore', () => {
@@ -364,7 +368,7 @@ describe('LaterClientStore', () => {
     expect(store.getSnapshot().items[0].summary).toBe('已有摘要')
     expect(store.getSnapshot().removed.map((item) => item.sessionId)).toEqual(['gone', 'old'])
     expect(store.getSnapshot().pinDisabled).toBe(false)
-    expect(api.calls).toContain('importState')
+    expect(api.calls).toContain('importState:merge')
 
     expect(await store.importState({ version: 2, items: [] })).toBe(false)
     expect(store.getSnapshot().lastError).toMatch(/版本不兼容|已损坏/)
@@ -390,5 +394,43 @@ describe('LaterClientStore', () => {
     })
     await store.refresh()
     expect(store.getSnapshot().recovery).toEqual({ skipped: 3, backup: 'session_later_backup_y' })
+  })
+
+  it('edits and clears summaries through the serial queue', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000, tags: ['工作'] }] })
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    expect(await store.setSummary('a', '手写简介')).toBe(true)
+    expect(store.getSnapshot().items[0]).toMatchObject({ summary: '手写简介' })
+    expect(await store.setSummary('a', '')).toBe(true)
+    expect(store.getSnapshot().items[0].summary).toBeUndefined()
+    expect(api.calls).toEqual(['getState', 'setSummary:a:手写简介', 'setSummary:a:'])
+    api.setSummaryImpl = async () => { throw new Error('summary write failed') }
+    expect(await store.setSummary('a', 'x')).toBe(false)
+    expect(store.getSnapshot().lastError).toBe('summary write failed')
+  })
+
+  it('permanently deletes recycle-bin entries and passes the import mode', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({
+      version: 1,
+      items: [],
+      removed: [{ sessionId: 'r1', markedAt: 1, removedAt: 2 }],
+    })
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    api.deleteRemovedImpl = async () => ({ version: 1, items: [] })
+    expect(await store.deleteRemoved('r1')).toBe(true)
+    expect(store.getSnapshot().removed).toEqual([])
+    expect(api.calls).toContain('deleteRemoved:r1')
+    api.clearRemovedImpl = async () => ({ version: 1, items: [] })
+    expect(await store.clearRemoved()).toBe(true)
+    expect(api.calls).toContain('clearRemoved')
+    api.importStateImpl = async (_state, mode) => { expect(mode).toBe('replace'); return { version: 1, items: [] } }
+    expect(await store.importState({ version: 1, items: [] }, 'replace')).toBe(true)
+    expect(api.calls).toContain('importState:replace')
   })
 })

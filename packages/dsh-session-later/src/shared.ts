@@ -17,7 +17,9 @@ export const STORAGE_UNIT = 'session_later'
  * namespace methods are installed from its own descriptors, so object shape
  * checks cannot detect an old Host; this handshake can.
  */
-export const HOST_API_VERSION = 3
+export const HOST_API_VERSION = 4
+/** Returned by Host write methods when the caller's client build is older than this Host. */
+export const STALE_CLIENT_MESSAGE = '插件已更新，请刷新页面后再操作'
 
 /** Upper bound grows with the product; it exists only to reject corrupt data. */
 export const MAX_LATER_SESSIONS = 10_000
@@ -25,6 +27,8 @@ export const MAX_LATER_SESSIONS = 10_000
 export const MAX_TAGS_PER_SESSION = 5
 export const MAX_TAG_LENGTH = 24
 export const MAX_SUMMARY_LENGTH = 300
+/** Client-side guard for imported JSON files. */
+export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
 /** Soft-deleted marks (and their tags/summary) are kept this long for restore. */
 export const REMOVED_RETENTION_DAYS = 30
 export const REMOVED_RETENTION_MS = REMOVED_RETENTION_DAYS * 24 * 60 * 60 * 1000
@@ -337,4 +341,30 @@ export function pruneRemoved(state: LaterState, now: number): LaterState {
     ...rest,
     ...(kept.length > 0 ? { removed: kept } : {}),
   }
+}
+
+export interface ImportPlan {
+  readonly added: number
+  readonly skipped: number
+}
+
+/**
+ * Count what a merge import would do without mutating anything: entries whose
+ * sessionId already exists (active or soft-deleted) are skipped, the rest added.
+ */
+export function planImport(current: LaterState, incoming: LaterState): ImportPlan {
+  const ids = new Set<string>([
+    ...current.items.map((item) => item.sessionId),
+    ...(current.removed ?? []).map((item) => item.sessionId),
+  ])
+  let added = 0
+  let skipped = 0
+  for (const item of [...incoming.items, ...(incoming.removed ?? [])]) {
+    if (ids.has(item.sessionId)) skipped += 1
+    else {
+      ids.add(item.sessionId)
+      added += 1
+    }
+  }
+  return { added, skipped }
 }

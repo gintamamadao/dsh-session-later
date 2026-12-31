@@ -2,7 +2,13 @@ import { Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionLaterStore } from './store.js'
 import { generateSummary } from './summarize.js'
-import { HOST_API_VERSION, REMOTE_NAMESPACE, type LaterRecovery, type LaterState } from './shared.js'
+import {
+  HOST_API_VERSION,
+  REMOTE_NAMESPACE,
+  STALE_CLIENT_MESSAGE,
+  type LaterRecovery,
+  type LaterState,
+} from './shared.js'
 
 /**
  * Host half of the Later plugin.
@@ -20,7 +26,18 @@ export class SessionLaterService extends TypertRemoteService {
     super(ctx, REMOTE_NAMESPACE)
     this.hostCtx = ctx
     this.store = new SessionLaterStore(ctx.storage.backend.get('json'))
-    ctx.effect(() => () => this.store.close(), 'session-later.store.close')
+    // Expired soft-deleted entries are also purged hourly so a long-running
+    // Host enforces the retention window without waiting for the next write.
+    const pruneTimer = setInterval(() => {
+      void this.store.pruneExpired().catch((error) => {
+        console.warn('[session-later] expired recycle-bin cleanup failed:', error)
+      })
+    }, 60 * 60 * 1000)
+    pruneTimer.unref?.()
+    ctx.effect(() => async () => {
+      clearInterval(pruneTimer)
+      await this.store.close()
+    }, 'session-later.store.close')
   }
 
   async [Service.init](): Promise<void> {
@@ -38,32 +55,43 @@ export class SessionLaterService extends TypertRemoteService {
     }
   }
 
-  setLater(sessionId: string, later: boolean): Promise<LaterState> {
+  private assertClientVersion(clientVersion: unknown): void {
+    if (clientVersion !== HOST_API_VERSION) throw new Error(STALE_CLIENT_MESSAGE)
+  }
+
+  async setLater(sessionId: string, later: boolean, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.setLater(sessionId, later)
   }
 
-  setPinDisabled(disabled: boolean): Promise<LaterState> {
+  async setPinDisabled(disabled: boolean, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.setPinDisabled(disabled)
   }
 
-  setTags(sessionId: string, tags: string[]): Promise<LaterState> {
+  async setTags(sessionId: string, tags: string[], clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.setTags(sessionId, tags)
   }
 
-  renameTag(from: string, to: string): Promise<LaterState> {
+  async renameTag(from: string, to: string, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.renameTag(from, to)
   }
 
-  deleteTag(tag: string): Promise<LaterState> {
+  async deleteTag(tag: string, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.deleteTag(tag)
   }
 
-  setSummary(sessionId: string, summary: string): Promise<LaterState> {
+  async setSummary(sessionId: string, summary: string, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
     return this.store.setSummary(sessionId, summary)
   }
 
   /** Generate a short summary from the first six owner/assistant messages. */
-  async summarize(sessionId: string): Promise<{ summary: string }> {
+  async summarize(sessionId: string, clientVersion: number): Promise<{ summary: string }> {
+    this.assertClientVersion(clientVersion)
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) throw new Error('会话 ID 无效')
     if (!this.store.snapshot().items.some((item) => item.sessionId === sessionId)) {
       throw new Error('该会话未标记为稍后，无法生成简介')
@@ -72,9 +100,23 @@ export class SessionLaterService extends TypertRemoteService {
     return { summary }
   }
 
-  /** Merge an exported state into this Host's state (existing ids win). */
-  importState(state: unknown): Promise<LaterState> {
-    return this.store.importState(state)
+  /** Merge or replace this Host's state with an exported state. */
+  async importState(state: unknown, mode: 'merge' | 'replace', clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
+    if (mode !== 'merge' && mode !== 'replace') throw new Error('导入模式无效')
+    return this.store.importState(state, mode)
+  }
+
+  /** Permanently delete one soft-deleted entry. */
+  async deleteRemoved(sessionId: string, clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
+    return this.store.deleteRemoved(sessionId)
+  }
+
+  /** Permanently delete every soft-deleted entry. */
+  async clearRemoved(clientVersion: number): Promise<LaterState> {
+    this.assertClientVersion(clientVersion)
+    return this.store.clearRemoved()
   }
 }
 
@@ -92,6 +134,8 @@ for (const [name, method] of [
   ['setSummary', SessionLaterService.prototype.setSummary],
   ['summarize', SessionLaterService.prototype.summarize],
   ['importState', SessionLaterService.prototype.importState],
+  ['deleteRemoved', SessionLaterService.prototype.deleteRemoved],
+  ['clearRemoved', SessionLaterService.prototype.clearRemoved],
 ] as const) {
   ;(Remote as any)(name)(method, {
     kind: 'method',

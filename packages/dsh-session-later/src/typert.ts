@@ -34,6 +34,8 @@ const stateSchema = () => z.object({
 
 const stringSchema = () => z.string().min(1)
 const booleanSchema = () => z.boolean()
+const numberSchema = () => z.number().int().positive()
+const importModeSchema = () => z.enum(['merge', 'replace'])
 const tagsSchema = () => z.array(
   z.string().min(1).refine((value) => Array.from(value).length <= 24),
 ).max(100)
@@ -69,6 +71,7 @@ const remote = createTypertRemoteInfo({
       parameters: [
         parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
         parameter('later', `${PACKAGE_NAME}#Later`, booleanSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -78,6 +81,7 @@ const remote = createTypertRemoteInfo({
       invocation: { kind: 'direct' },
       parameters: [
         parameter('disabled', `${PACKAGE_NAME}#PinDisabled`, booleanSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -88,6 +92,7 @@ const remote = createTypertRemoteInfo({
       parameters: [
         parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
         parameter('tags', `${PACKAGE_NAME}#Tags`, tagsSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -98,6 +103,7 @@ const remote = createTypertRemoteInfo({
       parameters: [
         parameter('from', `${PACKAGE_NAME}#Tag`, stringSchema),
         parameter('to', `${PACKAGE_NAME}#Tag`, stringSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -107,6 +113,7 @@ const remote = createTypertRemoteInfo({
       invocation: { kind: 'direct' },
       parameters: [
         parameter('tag', `${PACKAGE_NAME}#Tag`, stringSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -117,6 +124,7 @@ const remote = createTypertRemoteInfo({
       parameters: [
         parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
         parameter('summary', `${PACKAGE_NAME}#Summary`, summaryTextSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -126,6 +134,7 @@ const remote = createTypertRemoteInfo({
       invocation: { kind: 'direct' },
       parameters: [
         parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#Summary`, summaryResultSchema),
     },
@@ -135,6 +144,27 @@ const remote = createTypertRemoteInfo({
       invocation: { kind: 'direct' },
       parameters: [
         parameter('state', `${PACKAGE_NAME}#LaterState`, stateSchema),
+        parameter('mode', `${PACKAGE_NAME}#ImportMode`, importModeSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
+    [`${REMOTE_NAMESPACE}/deleteRemoved`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'deleteRemoved',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('sessionId', `${PACKAGE_NAME}#SessionId`, stringSchema),
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
+    [`${REMOTE_NAMESPACE}/clearRemoved`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'clearRemoved',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('version', `${PACKAGE_NAME}#ClientVersion`, numberSchema),
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
@@ -155,14 +185,16 @@ export const TYPERT = {
       exportName: 'SessionLaterService',
       members: [
         { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState & { api: number; recovery?: LaterRecovery }" },
-        { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
-        { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
-        { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[]): Promise<LaterState>" },
-        { kind: 'method', name: 'renameTag', signature: "@Remote('renameTag') renameTag(from: string, to: string): Promise<LaterState>" },
-        { kind: 'method', name: 'deleteTag', signature: "@Remote('deleteTag') deleteTag(tag: string): Promise<LaterState>" },
-        { kind: 'method', name: 'setSummary', signature: "@Remote('setSummary') setSummary(sessionId: string, summary: string): Promise<LaterState>" },
-        { kind: 'method', name: 'summarize', signature: "@Remote('summarize') summarize(sessionId: string): Promise<{ summary: string }>" },
-        { kind: 'method', name: 'importState', signature: "@Remote('importState') importState(state: LaterState): Promise<LaterState>" },
+        { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[], clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'renameTag', signature: "@Remote('renameTag') renameTag(from: string, to: string, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'deleteTag', signature: "@Remote('deleteTag') deleteTag(tag: string, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'setSummary', signature: "@Remote('setSummary') setSummary(sessionId: string, summary: string, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'summarize', signature: "@Remote('summarize') summarize(sessionId: string, clientVersion: number): Promise<{ summary: string }>" },
+        { kind: 'method', name: 'importState', signature: "@Remote('importState') importState(state: LaterState, mode: 'merge' | 'replace', clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'deleteRemoved', signature: "@Remote('deleteRemoved') deleteRemoved(sessionId: string, clientVersion: number): Promise<LaterState>" },
+        { kind: 'method', name: 'clearRemoved', signature: "@Remote('clearRemoved') clearRemoved(clientVersion: number): Promise<LaterState>" },
       ],
       types: [
         {
@@ -180,6 +212,10 @@ export const TYPERT = {
         {
           name: 'LaterRecovery',
           declaration: 'export interface LaterRecovery { skipped: number; backup?: string }',
+        },
+        {
+          name: 'ImportMode',
+          declaration: "export type ImportMode = 'merge' | 'replace'",
         },
         {
           name: 'Tags',

@@ -33,6 +33,8 @@ export interface LaterClientSnapshot {
   readonly recovery: LaterRecovery | null
   /** An importState call is in flight. */
   readonly importPending: boolean
+  /** A permanent-delete operation on Recently removed is in flight. */
+  readonly removedPending: boolean
 }
 
 export interface LaterApi {
@@ -44,7 +46,9 @@ export interface LaterApi {
   deleteTag(tag: string): Promise<unknown>
   setSummary(sessionId: string, summary: string): Promise<unknown>
   summarize(sessionId: string): Promise<unknown>
-  importState(state: unknown): Promise<unknown>
+  importState(state: unknown, mode: 'merge' | 'replace'): Promise<unknown>
+  deleteRemoved(sessionId: string): Promise<unknown>
+  clearRemoved(): Promise<unknown>
 }
 
 export type LaterNotifier = (message: string, ok: boolean) => void
@@ -91,6 +95,7 @@ export class LaterClientStore {
     summarizing: new Set<string>() as ReadonlySet<string>,
     recovery: null,
     importPending: false,
+    removedPending: false,
   })
   private readonly listeners = new Set<() => void>()
   private readonly pendingCounts = new Map<string, number>()
@@ -309,6 +314,29 @@ export class LaterClientStore {
     })
   }
 
+  /** Replace or clear one marked Session's summary; resolves to whether the Host accepted it. */
+  setSummary(sessionId: string, summary: string): Promise<boolean> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return Promise.resolve(false)
+    if (typeof summary !== 'string') return Promise.resolve(false)
+    if (this.api === null) return Promise.resolve(false)
+    if (this.pendingCounts.has(sessionId)) return Promise.resolve(false)
+    const api = this.api
+    this.changePending(sessionId, 1)
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await api.setSummary(sessionId, summary))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        this.reportFailure(error)
+        return false
+      } finally {
+        this.changePending(sessionId, -1)
+      }
+    })
+  }
+
   /** Turn native pinning off or back on; persists through the Host. */
   setPinDisabled(disabled: boolean): Promise<boolean> {
     if (typeof disabled !== 'boolean') return Promise.resolve(false)
@@ -384,9 +412,10 @@ export class LaterClientStore {
     })()
   }
 
-  /** Merge a JSON export into the Host state; existing entries win. */
-  importState(raw: unknown): Promise<boolean> {
+  /** Merge (existing entries win) or replace the Host state from a JSON export. */
+  importState(raw: unknown, mode: 'merge' | 'replace' = 'merge'): Promise<boolean> {
     if (this.api === null || this.snapshot.importPending) return Promise.resolve(false)
+    if (mode !== 'merge' && mode !== 'replace') return Promise.resolve(false)
     let canonical: LaterState
     try {
       canonical = normalizeState(raw)
@@ -398,7 +427,7 @@ export class LaterClientStore {
     this.publish({ importPending: true })
     return this.enqueue(async () => {
       try {
-        const state = normalizeState(await api.importState(canonical))
+        const state = normalizeState(await api.importState(canonical, mode))
         this.accept(state, true)
         this.onMutated()
         return true
@@ -409,6 +438,36 @@ export class LaterClientStore {
         this.publish({ importPending: false })
       }
     })
+  }
+
+  private removedOperation(run: (api: LaterApi) => Promise<unknown>): Promise<boolean> {
+    if (this.api === null || this.snapshot.removedPending) return Promise.resolve(false)
+    const api = this.api
+    this.publish({ removedPending: true })
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await run(api))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        this.reportFailure(error)
+        return false
+      } finally {
+        this.publish({ removedPending: false })
+      }
+    })
+  }
+
+  /** Permanently delete one entry from Recently removed. */
+  deleteRemoved(sessionId: string): Promise<boolean> {
+    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return Promise.resolve(false)
+    return this.removedOperation((api) => api.deleteRemoved(sessionId))
+  }
+
+  /** Permanently delete every entry from Recently removed. */
+  clearRemoved(): Promise<boolean> {
+    return this.removedOperation((api) => api.clearRemoved())
   }
 
   /** The Client half could not mount or reach the Host Remote at all. */

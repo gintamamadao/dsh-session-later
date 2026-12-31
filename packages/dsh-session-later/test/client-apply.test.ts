@@ -49,7 +49,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
         ok: true,
         value: {
           ...structuredClone(hostState),
-          api: 3,
+          api: 4,
           ...(options.recovery !== undefined ? { recovery: options.recovery } : {}),
         },
       }
@@ -160,8 +160,18 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       }
       return { ok: true, value: { summary: '这是一段生成的简介' } }
     },
-    async importState(incoming: any) {
-      calls.push('importState')
+    async importState(incoming: any, mode: 'merge' | 'replace' = 'merge') {
+      calls.push(`importState:${mode}`)
+      if (mode === 'replace') {
+        const { pinDisabled: _pin, ...rest } = hostState
+        hostState = {
+          version: 1,
+          items: structuredClone(incoming.items ?? []),
+          ...(incoming.removed !== undefined && incoming.removed.length > 0 ? { removed: structuredClone(incoming.removed) } : {}),
+          ...(_pin ? { pinDisabled: true } : {}),
+        }
+        return { ok: true, value: structuredClone(hostState) }
+      }
       const ids = new Set([
         ...hostState.items.map((item: any) => item.sessionId),
         ...(hostState.removed ?? []).map((item: any) => item.sessionId),
@@ -183,6 +193,19 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
         items,
         ...(removed.length > 0 ? { removed } : {}),
       }
+      return { ok: true, value: structuredClone(hostState) }
+    },
+    async deleteRemoved(sessionId: string) {
+      calls.push(`deleteRemoved:${sessionId}`)
+      const removed = (hostState.removed ?? []).filter((item: any) => item.sessionId !== sessionId)
+      const { removed: _old, ...rest } = hostState
+      hostState = { ...rest, ...(removed.length > 0 ? { removed } : {}) }
+      return { ok: true, value: structuredClone(hostState) }
+    },
+    async clearRemoved() {
+      calls.push('clearRemoved')
+      const { removed: _old, ...rest } = hostState
+      hostState = rest
       return { ok: true, value: structuredClone(hostState) }
     },
   }
@@ -344,6 +367,12 @@ function setInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function setTextAreaValue(input: HTMLTextAreaElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
+  setter.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
   await act(async () => { setInputValue(input, value) })
 }
@@ -377,6 +406,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
       'sessionLater/getState', 'sessionLater/setLater', 'sessionLater/setPinDisabled', 'sessionLater/setTags',
       'sessionLater/renameTag', 'sessionLater/deleteTag',
       'sessionLater/setSummary', 'sessionLater/summarize', 'sessionLater/importState',
+      'sessionLater/deleteRemoved', 'sessionLater/clearRemoved',
     ])
     expect(harness.calls).toEqual(['getState'])
     expect([...harness.slots.keys()].sort()).toEqual([
@@ -1174,7 +1204,7 @@ describe('built Client bundle against a DSH-shaped context', () => {
     const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((button) => button.textContent === text)!
     await clickElement(buttonWithText('最近移出（1）'))
-    expect(container.textContent).toContain('移出的条目保留 30 天，可恢复。')
+    expect(container.textContent).toContain('移出的条目保留 30 天，可恢复或永久删除')
     const restore = container.querySelector<HTMLButtonElement>('.dsl-restore-btn')!
     expect(restore.getAttribute('aria-label')).toBe('恢复：整理发布清单')
     await clickElement(restore)
@@ -1296,9 +1326,152 @@ describe('built Client bundle against a DSH-shaped context', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }))
       await new Promise((resolve) => setTimeout(resolve, 120))
     })
+    expect(container.textContent).toContain('将导入「later.json」：新增 1 条，跳过 0 条（已存在）')
+    expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1'])
+    const mergeButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '合并导入')!
+    expect(mergeButton).toBeTruthy()
+    await clickElement(mergeButton)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
     expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1', 's2'])
     expect(harness.hostState.pinDisabled).toBe(true)
     expect(harness.notifications).toContainEqual(['已导入（新增 1 条）', true])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('edits and clears a summary inline', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([{ sessionId: 's1', markedAt: 300, summary: '旧简介' }])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    expect(container.querySelector('.dsl-row-summary')!.textContent).toBe('旧简介')
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-edit-summary-btn')!)
+    let textarea = container.querySelector<HTMLTextAreaElement>('.dsl-summary-input')!
+    expect(textarea.value).toBe('旧简介')
+    await act(async () => { setTextAreaValue(textarea, 'x'.repeat(301)) })
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '保存简介')!)
+    expect(container.querySelector('.dsl-tag-error')!.textContent).toContain('1–300 个字符')
+    await act(async () => { setTextAreaValue(textarea, '新简介') })
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '保存简介')!)
+    expect(harness.hostState.items[0].summary).toBe('新简介')
+    expect(container.querySelector('.dsl-summary-editor')).toBeNull()
+
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-edit-summary-btn')!)
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '清除简介')!)
+    expect(harness.hostState.items[0].summary).toBeUndefined()
+    expect(harness.notifications).toContainEqual(['已清除简介', true])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('offers inline undo after removal and permanent deletion in Recently removed', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([{ sessionId: 's1', markedAt: 300, tags: ['工作'] }])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === text)!
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-remove')!)
+    expect(container.textContent).toContain('已移出「整理发布清单」')
+    await clickElement(buttonWithText('撤销'))
+    expect(harness.hostState.items).toHaveLength(1)
+    expect(harness.hostState.items[0].tags).toEqual(['工作'])
+    expect(harness.notifications).toContainEqual(['已恢复到稍后', true])
+
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-remove')!)
+    await clickElement(buttonWithText('最近移出（1）'))
+    expect(buttonWithText('永久删除')).toBeTruthy()
+    await clickElement(buttonWithText('永久删除'))
+    expect(buttonWithText('确认永久删除')).toBeTruthy()
+    expect(harness.hostState.removed).toHaveLength(1)
+    await clickElement(buttonWithText('确认永久删除'))
+    expect(harness.hostState.removed ?? []).toHaveLength(0)
+    expect(harness.notifications).toContainEqual(['已永久删除', true])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('confirm twice before emptying Recently removed', async () => {
+    const { exports } = await loadBundle()
+    const now = Date.now()
+    const harness = createHarness([], { removed: [
+      { sessionId: 's1', markedAt: 300, removedAt: now },
+      { sessionId: 's2', markedAt: 200, removedAt: now - 10 },
+    ] })
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === text)!
+    await clickElement(buttonWithText('最近移出（2）'))
+    await clickElement(buttonWithText('清空最近移出'))
+    expect(buttonWithText('确认清空（2 条）')).toBeTruthy()
+    expect(harness.hostState.removed).toHaveLength(2)
+    await clickElement(buttonWithText('确认清空（2 条）'))
+    expect(harness.hostState.removed ?? []).toHaveLength(0)
+    expect(harness.notifications).toContainEqual(['已清空最近移出', true])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('previews an import and supports replace with explicit confirmation', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([{ sessionId: 's1', markedAt: 300, tags: ['工作'] }], { pinDisabled: true })
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File([JSON.stringify({
+      version: 1,
+      items: [{ sessionId: 's3', markedAt: 500, tags: ['导入'] }],
+      pinDisabled: false,
+    })], 'replace.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 120))
+    })
+    expect(container.textContent).toContain('将导入「replace.json」：新增 1 条，跳过 0 条（已存在）')
+    const buttonWithText = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === text)!
+    await clickElement(buttonWithText('替换现有数据'))
+    expect(buttonWithText('确认替换全部（1 条）')).toBeTruthy()
+    expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s1'])
+    await clickElement(buttonWithText('确认替换全部（1 条）'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
+    expect(harness.hostState.items.map((item: any) => item.sessionId)).toEqual(['s3'])
+    expect(harness.hostState.pinDisabled).toBe(true)
+    expect(harness.notifications).toContainEqual(['已替换为导入数据（1 条）', true])
 
     await act(async () => { root.unmount() })
     container.remove()

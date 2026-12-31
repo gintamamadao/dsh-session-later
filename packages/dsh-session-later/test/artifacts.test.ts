@@ -59,24 +59,30 @@ describe('package and build artifacts', () => {
       'dsh-session-later#sessionLater/setSummary',
       'dsh-session-later#sessionLater/summarize',
       'dsh-session-later#sessionLater/importState',
+      'dsh-session-later#sessionLater/deleteRemoved',
+      'dsh-session-later#sessionLater/clearRemoved',
     ])
     expect(descriptors[0].parameters).toEqual([])
     expect(descriptors[1].method).toBe('setLater')
-    expect(descriptors[1].parameters).toHaveLength(2)
+    expect(descriptors[1].parameters).toHaveLength(3)
     expect(descriptors[2].method).toBe('setPinDisabled')
-    expect(descriptors[2].parameters).toHaveLength(1)
+    expect(descriptors[2].parameters).toHaveLength(2)
     expect(descriptors[3].method).toBe('setTags')
-    expect(descriptors[3].parameters).toHaveLength(2)
+    expect(descriptors[3].parameters).toHaveLength(3)
     expect(descriptors[4].method).toBe('renameTag')
-    expect(descriptors[4].parameters).toHaveLength(2)
+    expect(descriptors[4].parameters).toHaveLength(3)
     expect(descriptors[5].method).toBe('deleteTag')
-    expect(descriptors[5].parameters).toHaveLength(1)
+    expect(descriptors[5].parameters).toHaveLength(2)
     expect(descriptors[6].method).toBe('setSummary')
-    expect(descriptors[6].parameters).toHaveLength(2)
+    expect(descriptors[6].parameters).toHaveLength(3)
     expect(descriptors[7].method).toBe('summarize')
-    expect(descriptors[7].parameters).toHaveLength(1)
+    expect(descriptors[7].parameters).toHaveLength(2)
     expect(descriptors[8].method).toBe('importState')
-    expect(descriptors[8].parameters).toHaveLength(1)
+    expect(descriptors[8].parameters).toHaveLength(3)
+    expect(descriptors[9].method).toBe('deleteRemoved')
+    expect(descriptors[9].parameters).toHaveLength(2)
+    expect(descriptors[10].method).toBe('clearRemoved')
+    expect(descriptors[10].parameters).toHaveLength(1)
   })
 
   it('exports a Host apply function for the bundle patch row', async () => {
@@ -92,6 +98,8 @@ describe('package and build artifacts', () => {
     expect(typeof host.SessionLaterService.prototype.setSummary).toBe('function')
     expect(typeof host.SessionLaterService.prototype.summarize).toBe('function')
     expect(typeof host.SessionLaterService.prototype.importState).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.deleteRemoved).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.clearRemoved).toBe('function')
   })
 
   it('provides localized display metadata for both locales', async () => {
