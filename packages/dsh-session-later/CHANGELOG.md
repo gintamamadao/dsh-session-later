@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 — 2026-12-31
+
+- 审计修复：Host 版本握手改为真实有效的 `getState.api` 标记（`HOST_API_VERSION = 2`）。此前检查 `remote.sessionLater` 对象上是否有新方法在真实 DSH 中无效——该命名空间的方法由 Client 自己的 descriptor 安装，旧 Host 同样会通过；现在旧 Host 的 `getState` 缺少足够 `api` 时，`refresh()` 进入错误态并显示「Host 服务版本过旧，请重载插件以更新 Host 服务」，Host 重载后「重试」/focus 刷新自愈。`api` 为运行时字段，不落盘，老 Client 忽略它，新 Host 兼容老 Client。
+- 置顶协程加固：`activePinned` 使自身 `unpinSession` 触发的 `workspaces.list` 快照更新不再被误判为新置顶（避免多余回扫与误提示「已自动取消置顶」）；`failedInPass` 使同一轮内失败项不被立即重复尝试、剩余项全部失败即停，减少重复失败 Toast 与无效 RPC。
+- 鲁棒性：单个插槽缺失/改名只 `console.warn`，不再中断其余插槽、菜单、置顶策略与 Remote 注册；`chip` 与标签筛选 chip 的 React key 去重（避免与用户标签重名冲突）；「未加标签」/已选标签在对应桶消失后自动从状态中清理，避免重新出现时静默恢复旧筛选；清除按钮在仅「未加标签」筛选时文案正确。
+- 测试仍为 6 个测试文件 / 81 项（更新 Host 握手相关断言与用例，覆盖旧 Host 错误态及恢复后重试自愈）；同步更新 README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS 与版本号。
+
 ## 0.4.0 — 2026-12-31
 
 - 标签增强：编辑区新增已有标签联想（按输入过滤、点击添加）；新增「未加标签」筛选（与具体标签互斥）；支持多选批量添加标签（逐条原子写入、5 个上限预检、整批不执行并提示）与二次确认批量移出。

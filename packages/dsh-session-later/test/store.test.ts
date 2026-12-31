@@ -81,6 +81,7 @@ describe('normalizeState', () => {
   })
 
   it('accepts the optional pinDisabled switch and rejects non-boolean values', () => {
+    expect(normalizeState({ version: 1, items: [], pinDisabled: true, api: 2 })).toEqual({ version: 1, items: [], pinDisabled: true })
     expect(normalizeState({ version: 1, items: [], pinDisabled: true })).toEqual({ version: 1, items: [], pinDisabled: true })
     expect(normalizeState({ version: 1, items: [], pinDisabled: false })).toEqual({ version: 1, items: [] })
     expect(() => normalizeState({ version: 1, items: [], pinDisabled: 'yes' })).toThrow()

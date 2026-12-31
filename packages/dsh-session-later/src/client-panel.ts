@@ -15,7 +15,7 @@ import {
   formatRelative,
   type LaterRow,
 } from './view.js'
-import { type Lang, type Translate, fill, DICT } from './client-dict.js'
+import { type Lang, fill } from './client-dict.js'
 import { PANEL_CSS } from './client-styles.js'
 import { BookmarkGlyph, SearchGlyph, RemoveGlyph, TagGlyph, chip } from './client-glyphs.js'
 
@@ -205,6 +205,29 @@ export function LaterPanel(props: any): React.ReactNode {
     if (renameDraft !== null && !tagStats.some((stat) => stat.key === renameDraft.key)) setRenameDraft(null)
     if (deleteConfirmKey !== null && !tagStats.some((stat) => stat.key === deleteConfirmKey)) setDeleteConfirmKey(null)
   }, [tagStats, renameDraft, deleteConfirmKey])
+
+  // Never keep a filter active for a bucket that no longer exists; it would
+  // silently re-apply later if an untagged row or a new tag appeared.
+  React.useEffect(() => {
+    if (showUntagged && untaggedCount === 0) setShowUntagged(false)
+  }, [showUntagged, untaggedCount])
+
+  // Drop selected tags that no longer exist, otherwise recreating a tag later
+  // would silently re-activate an old filter.
+  React.useEffect(() => {
+    setSelectedTags((previous) => {
+      const next = previous.filter((key) => tagStats.some((stat) => stat.key === key))
+      return next.length === previous.length ? previous : next
+    })
+  }, [tagStats])
+
+  React.useEffect(() => {
+    if (managingTags && tagStats.length === 0) {
+      setManagingTags(false)
+      setRenameDraft(null)
+      setDeleteConfirmKey(null)
+    }
+  }, [managingTags, tagStats])
 
   const closeTagEditor = (sessionId: string): void => {
     setEditingSessionId(null)
@@ -420,7 +443,7 @@ export function LaterPanel(props: any): React.ReactNode {
       h('button', {
         type: 'button', className: 'dsl-text-button', style: { marginTop: 10 },
         onClick: clearFilters,
-      }, t(activeTagKeys.length > 0 ? 'clearFilters' : 'clearSearch')))
+      }, t(activeTagKeys.length > 0 || activeUntagged ? 'clearFilters' : 'clearSearch')))
   } else {
     body = h('ul', { className: 'dsl-list' }, rows.map((row) => {
       const title = row.title || t('untitled')
@@ -647,14 +670,14 @@ export function LaterPanel(props: any): React.ReactNode {
             ? h('button', {
               type: 'button', className: 'dsl-text-button',
               onClick: clearFilters,
-            }, t(activeTagKeys.length > 0 ? 'clearFilters' : 'clearSearch'))
+            }, t(activeTagKeys.length > 0 || activeUntagged ? 'clearFilters' : 'clearSearch'))
             : null)
         : null,
       total > 0 && (tagStats.length > 0 || untaggedCount > 0)
         ? h('div', { className: 'dsl-tag-filters', role: 'group', 'aria-label': t('tagsFilterLabel') },
           untaggedCount > 0
             ? h('button', {
-              key: '__untagged__', type: 'button', className: 'dsl-tag-filter',
+              key: 'untagged:', type: 'button', className: 'dsl-tag-filter',
               'aria-pressed': activeUntagged ? 'true' : 'false',
               onClick: toggleUntagged,
             },
@@ -662,7 +685,7 @@ export function LaterPanel(props: any): React.ReactNode {
             h('span', { className: 'dsl-tag-filter-count' }, String(untaggedCount)))
             : null,
           (tagsExpanded ? tagStats : tagStats.slice(0, 20)).map((stat) => h('button', {
-            key: stat.key,
+            key: `tag:${stat.key}`,
             type: 'button',
             className: 'dsl-tag-filter',
             'aria-pressed': activeTagKeys.includes(stat.key) ? 'true' : 'false',

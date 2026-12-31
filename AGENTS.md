@@ -29,6 +29,7 @@
 - 必须兼容 `packages/dsh-session-later/package.json` 中 `engines.dsh` 声明的 DSH 版本（当前 `^0.4.0-rc.2`，仅在 0.4.0-rc.2 上实测）。DSH 升级后先跑完整测试，再按 `UPGRADE-CHECKLIST.md` 回归。
 - 保持 `locale/en.json`、`locale/zh.json`、`src/client.ts` 的 `DICT`、`README.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md` 与当前显示名、图标、用户可见行为一致；中英文案 key 必须一一对应。
 - 文档分工：`README.md` 是介绍与快速上手（保持简短）；`GUIDE.md` 是面向用户的使用指南与常见问题；`ARCHITECTURE.md` 记录设计不变量、失败模式与 DSH 依赖契约；`UPGRADE-CHECKLIST.md` 是升级回归清单；`CHANGELOG.md` 记录版本变化；本文件约束维护与发布。用户可见行为、文案或入口变化时同步 `README.md` 与 `GUIDE.md`；结构性、依赖或兼容性变化更新 `ARCHITECTURE.md` 与 `UPGRADE-CHECKLIST.md`。
+- 置顶协程约定：`activePinned` 过滤自身 unpin 触发的快照通知，只对不在本轮集合中的新置顶回扫与提示；`failedInPass` 保证同一轮内失败项不被立即重复尝试，剩余 pinned 全部失败即停，等待显式重试/新事件。单个插槽注册失败只 warn，不得中断其余插槽/菜单/Remote 注册。
 - 客户端健壮性约定：Host Remote 永远未挂载时 `apply` 必须在 `namespaceFiber.await()` 后检测 `remoteAttached` 并 `store.fail(...)`，不能停在 loading；`refresh()` 成功要清除 `lastError`；`sessionsLoaded` 仅当 `sessions.phase === 'ready'`（其它 phase 视为未知，不标失效）；locale 回退语言按 `ctx.locale.getLocale()/getSnapshot()` 的 `active` 选择（`zh*` → 中文，否则英文）；`phase === 'error'` 且列表为空时不显示空态/加载文案；菜单在 `phase !== 'ready'` 时返回 disabled 项；`pending` 期间菜单点击提示「正在更新…」；置顶策略安装失败/watcher 缺失要提示兼容性问题；同一会话存在在途写入（`pending` 含该 sessionId）时 `setLater`/`setTags` 返回 `false` 且界面禁用控件；标签编辑须用 `compositionstart/end` + `isComposing` 保护中文输入法，Esc/「完成」后焦点回到标签按钮，移除行后标签编辑区自动收起。修改这些路径时同步补 `test/client-apply.test.ts` / `test/client-store.test.ts` / `test/view.test.ts`。
 
 ## 开发与检查
@@ -47,7 +48,7 @@ pnpm test:later      # 仅构建并测试本插件
 - `dist/` 由 `scripts/build-package.mjs` 生成（Host 由 `tsc` 编译，Client 由 esbuild 打包并包进 `window.__ModuleLoader__.load`），**不入库、不要手改或提交**。
 - 运行时依赖：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`（与当前 DSH 版本线匹配）；React 由 DSH 客户端提供，不得打进 bundle。不要随意升级这些版本；需要升级时先核对 DSH 运行时版本并完整回归。
 - 保持 TypeScript 严格检查与现有代码风格；与核心行为相关的改动（存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互）必须补充或更新测试。
-- 修改 Client 时保持热重载安全：所有注册与资源都在 `ctx.effect` / 返回 disposer 中托管；locale 重复注册失败不能阻断激活；卸载后需能再次 `apply`。`apply` 里必须对 `REQUIRED_REMOTE_METHODS` 做 Host 能力探测，缺方法时 `store.fail(hostOutdated)`（不要 attach 缺方法的 api）。
+- 修改 Client 时保持热重载安全：所有注册与资源都在 `ctx.effect` / 返回 disposer 中托管；locale 重复注册失败不能阻断激活；卸载后需能再次 `apply`。Host 能力握手不要靠检查 `remote.sessionLater` 上是否有某方法（Client 自己的 descriptor 会安装全部方法，旧 Host 也会通过）；使用 `getState` 结果中的运行时 `api` 字段（`HOST_API_VERSION`，见 `src/shared.ts`）：`remoteApi.getState` 发现 `api` 缺失或低于要求时抛 `hostOutdated`，让 `refresh()` 进入错误态；Host 重载后「重试」/focus 刷新自愈。新增 Remote 方法或依赖新结果形状时 bump `HOST_API_VERSION`。
 - Client 已拆分为 `src/client.ts`（entry/Remote/置顶策略）、`src/client-panel.ts`（面板与行组件）、`src/client-glyphs.ts`、`src/client-styles.ts`、`src/client-dict.ts`；改动时保持职责边界，`client.ts` 只保留入口与策略。
 - CI 位于 `.github/workflows/ci.yml`（push/PR：install、typecheck、build、test、pack dry-run）；包内 `pnpm test` 会先构建 `dist/`。发布前仍需本地实机回归。
 

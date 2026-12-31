@@ -10,6 +10,15 @@ export const REMOTE_NAMESPACE = 'sessionLater'
 export const PANEL_ID = 'session-later'
 export const STORAGE_UNIT = 'session_later'
 
+/**
+ * Runtime capability level of the Host Remote surface, carried as the
+ * non-persisted `api` field of `getState` results. Bump it whenever the Client
+ * starts depending on a newer Remote method or result shape. The Client's
+ * namespace methods are installed from its own descriptors, so object shape
+ * checks cannot detect an old Host; this handshake can.
+ */
+export const HOST_API_VERSION = 2
+
 /** Upper bound grows with the product; it exists only to reject corrupt data. */
 export const MAX_LATER_SESSIONS = 10_000
 

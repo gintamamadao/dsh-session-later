@@ -13,6 +13,7 @@
  */
 import React from 'react'
 import {
+  HOST_API_VERSION,
   PANEL_ID,
   PACKAGE_NAME,
   REMOTE_NAMESPACE,
@@ -38,7 +39,6 @@ import {
 const h = React.createElement
 const NS = REMOTE_NAMESPACE
 const BOOKMARK_MENU_ICON_KEY = 'session-later.bookmark'
-const REQUIRED_REMOTE_METHODS = ['getState', 'setLater', 'setPinDisabled', 'setTags', 'renameTag', 'deleteTag'] as const
 
 /* ------------------------------------------------------------------ */
 /* Host Remote binding                                                 */
@@ -51,10 +51,18 @@ function unwrap(result: any): unknown {
   return result.value
 }
 
-function remoteApi(host: any): LaterApi {
+function remoteApi(host: any, outdatedMessage: string): LaterApi {
   const call = async (method: string, ...args: unknown[]): Promise<unknown> => unwrap(await host[method](...args))
   return {
-    getState: () => call('getState'),
+    getState: async () => {
+      const value = await call('getState')
+      // The Client installs namespace methods from its own descriptors, so an
+      // old Host still looks callable. Its getState response lacks the runtime
+      // `api` marker that tells us the newer Remote methods are really served.
+      const api = value !== null && typeof value === 'object' ? (value as { api?: unknown }).api : undefined
+      if (typeof api !== 'number' || api < HOST_API_VERSION) throw new Error(outdatedMessage)
+      return value
+    },
     setLater: (sessionId: string, later: boolean) => call('setLater', sessionId, later),
     setPinDisabled: (disabled: boolean) => call('setPinDisabled', disabled),
     setTags: (sessionId: string, tags: readonly string[]) => call('setTags', sessionId, tags),
@@ -257,9 +265,15 @@ export async function apply(ctx: any): Promise<void> {
 
   const disposers: Array<() => void> = []
   const addSlot = (slot: string, options: Record<string, unknown>, render: (owner: any) => React.ReactNode): void => {
-    disposers.push(ctx.slots.inject(slot, () => ctx.slots.register({
-      name: slot, locale: NS, ...options,
-    }, render)))
+    try {
+      disposers.push(ctx.slots.inject(slot, () => ctx.slots.register({
+        name: slot, locale: NS, ...options,
+      }, render)))
+    } catch (error) {
+      // One missing or renamed slot must not take down the panel, menu and
+      // Remote wiring; the remaining surfaces keep working and this logs.
+      console.warn(`[session-later] slot unavailable: ${slot}`, error)
+    }
   }
 
   addSlot('sidebar.workspaces.session.row.action',
@@ -365,6 +379,9 @@ export async function apply(ctx: any): Promise<void> {
   let unpinRunning = false
   let unpinAgain = false
   let pendingBlockedAnnounce = false
+  // Ids the current pass is already handling; workspace events caused by our
+  // own successful unpins are subsets of this and must not schedule a rerun.
+  let activePinned = new Set<string>()
   let pinGeneration = 0
   let pinPolicyAlive = true
   let pinPolicyWarned = false
@@ -430,12 +447,14 @@ export async function apply(ctx: any): Promise<void> {
     try {
       let attempts = 0
       let lastKey = ''
+      const failedInPass = new Set<string>()
       while (attempts < 5) {
         if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) break
         const generation = pinGeneration
         const pinned = readPinnedSessionIds()
         if (pinned === null) { notify(tr('pinUnavailable') || '', false); break }
         if (pinned.length === 0) break
+        activePinned = new Set(pinned)
         const key = [...pinned].sort().join('\n')
         if (key === lastKey) break
         lastKey = key
@@ -450,12 +469,17 @@ export async function apply(ctx: any): Promise<void> {
         let lastError: unknown
         for (const sessionId of pinned) {
           if (!pinIsActive(generation)) break
+          if (failedInPass.has(sessionId)) continue
           try {
             const result = await remote.unpinSession({ sessionId })
             if (result !== null && typeof result === 'object' && (result as any).ok === true) removed += 1
-            else lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
+            else {
+              lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
+              failedInPass.add(sessionId)
+            }
           } catch (error) {
             lastError = error
+            failedInPass.add(sessionId)
           }
           if (!pinIsActive(generation)) break
         }
@@ -468,12 +492,16 @@ export async function apply(ctx: any): Promise<void> {
         const remaining = readPinnedSessionIds()
         if (remaining === null) { notify(tr('pinUnavailable') || '', false); break }
         if (remaining.length === 0) break
+        // everything still pinned already failed in this pass: stop and wait
+        // for an explicit retry or a new pin instead of retrying immediately.
+        if (remaining.every((sessionId) => failedInPass.has(sessionId))) break
         if (unpinAgain) continue
         const remainingKey = [...remaining].sort().join('\n')
         if (remainingKey === key) break
       }
     } finally {
       unpinRunning = false
+      activePinned = new Set<string>()
       const rerun = unpinAgain
       const rerunBlocked = pendingBlockedAnnounce
       unpinAgain = false
@@ -508,7 +536,17 @@ export async function apply(ctx: any): Promise<void> {
             if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) return
             const pinned = readPinnedSessionIds()
             if (pinned === null) { warnPinPolicy(); return }
-            if (pinned.length > 0) void reconcilePins(true)
+            if (pinned.length === 0) return
+            if (unpinRunning) {
+              // Only a pin id outside the current pass is a new user action;
+              // snapshot updates from our own unpins are already being handled.
+              if (pinned.some((id) => !activePinned.has(id))) {
+                unpinAgain = true
+                pendingBlockedAnnounce = true
+              }
+              return
+            }
+            void reconcilePins(true)
           })
         } else {
           warnPinPolicy()
@@ -584,15 +622,10 @@ export async function apply(ctx: any): Promise<void> {
       apply(remoteCtx: any) {
         const host = remoteCtx.get(`remote.${REMOTE_NAMESPACE}`)
         remoteAttached = true
-        const missing = REQUIRED_REMOTE_METHODS.filter((method) => typeof host?.[method] !== 'function')
-        if (missing.length > 0) {
-          // The Client bundle can hot-reload ahead of the Host. Surface the
-          // version mismatch explicitly instead of failing later per call.
-          console.warn('[session-later] Host Remote is missing methods:', missing.join(', '))
-          store.fail(new Error(tr('hostOutdated') || 'The Host service is outdated'))
-          return Promise.resolve()
-        }
-        store.attach(remoteApi(host))
+        // The Client bundle can hot-reload ahead of the Host. A getState result
+        // without a sufficient `api` marker fails refresh with hostOutdated;
+        // once the Host is reloaded, any later refresh (retry/focus) recovers.
+        store.attach(remoteApi(host, tr('hostOutdated') || 'The Host service is outdated'))
         return store.refresh()
       },
     })

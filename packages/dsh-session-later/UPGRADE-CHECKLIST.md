@@ -3,7 +3,7 @@
 每次升级 **DSH**（或本插件）后，按这份清单快速回归。
 目标：约 5 分钟内确认「稍后」的标记、计数、行尾徽标、专属面板、打开会话与持久化都仍然可靠。
 
-- 适用基线：DSH `0.4.0-rc.2`，插件 `0.4.0`（`engines.dsh: ^0.4.0-rc.2`）
+- 适用基线：DSH `0.4.0-rc.2`，插件 `0.4.1`（`engines.dsh: ^0.4.0-rc.2`）
 - 环境要求：Node.js 22+、pnpm 11
 - 升级前先记录：旧 DSH 版本 → 新 DSH 版本；插件版本 / 提交哈希；本机 profile 使用本地 `link:` 还是 npm 版本
 - 升级前建议先读 DSH 的升级说明，并保留上一个可用的插件版本，方便回退
@@ -51,7 +51,7 @@ pnpm test
 
 - [ ] 插件管理器中 `include:dsh-session-later`（`dsh-session-later`）为 `enabled: true`、`fiberPhase: "active"`
 - [ ] 插件重载 / 重新安装的结果为 `applied`，且没有与 `dsh-session-later` 相关的 warning
-- [ ] **插件** 页显示 **稍后**，版本为 `0.4.0`（或本次升级后的版本），图标是书签（不是时钟），描述与 README 一致
+- [ ] **插件** 页显示 **稍后**，版本为 `0.4.1`（或本次升级后的版本），图标是书签（不是时钟），描述与 README 一致
 - [ ] 侧栏「全局面板」列表中有「**稍后**」（书签图标，位于「插件市场」之后、「自动化任务」之前）；它不再与「自动化任务」的时钟图标重复
 - [ ] 实时 Client Slots 检查（`cordis_inspect` `Slots.listSubTree`）：
   - `sidebar.workspaces.session.row.action`：`session-later` 处于 `archive`(100) 与 `pin`(200) 之间，`order: 150`，`active: true`；**默认（开关关闭）** 时原生 `pin`(order 200, priority 0) 仍是生效项，没有我们的 `pin` 影子项
@@ -123,7 +123,7 @@ pnpm test
 - [ ] 手工制造失效项（仅在 DSH 停止时，备份后向 `session_later.json` 的 `items` 加一条不存在的 `sessionId`，再启动 DSH）：显示「已失效」、排最后、点击提示「对应的会话已不在 DSH 中」；可用 × 移出；测试后恢复备份 / 删除该测试项
 - [ ] 面板对加载中、Host 不可用有明确提示；Host 不可用（Remote 尚未挂载）时不显示无效的「重试」按钮
 - [ ] Remote 一直未挂载（Host 服务未激活）时，面板显示「稍后的标记暂时不可用」错误横幅（带原因），不显示「还没有稍后的会话」空态、不显示「正在读取稍后的会话」加载文案；会话菜单项为禁用态「稍后标记暂时不可用」，行内书签按钮禁用；面板没有「重试」按钮（无 api 时重试无效）。若之后服务出现，面板应自动恢复（无需刷新页面）
-- [ ] Host 缺少任一必需 Remote 方法（`getState` / `setLater` / `setPinDisabled` / `setTags` / `renameTag` / `deleteTag`）时，面板显示「Host 服务版本过旧，请重载插件以更新 Host 服务」；菜单项禁用；Host 重载后插件回调重新执行并自动恢复
+- [ ] Host 的 `getState` 结果缺少 `api`，或 `api` 低于 `HOST_API_VERSION`（当前 `2`）时，面板显示「Host 服务版本过旧，请重载插件以更新 Host 服务」；菜单项禁用；Host 重载后「重试」或 focus 刷新成功即恢复（无需刷新页面）。注意：不要在 Client 上检查 Host 对象是否某个方法是函数——Client 的 `remote.sessionLater` 方法表由 Client 自己的 descriptor 安装，旧 Host 也会通过
 - [ ] Host 已连接但某次读取/写入失败：横幅显示错误可关闭；随后一次成功刷新（切回窗口 / 另一窗口变更通知）后旧错误横幅消失
 
 ### 3.7 多窗口与热重载
@@ -147,7 +147,7 @@ pnpm test
 - [ ] 置顶撤销失败路径（可用故障注入测试或临时让 `unpinSession` 失败）：开关仍保持开启并持久化、置顶保留、只尝试一轮（不出现短时间内反复调用/热循环），提示「取消置顶失败: …」；只要仍有置顶未取消，开关下方显示「仍有 N 个置顶未取消」与「重试取消置顶」；恢复服务后点该按钮应成功取消置顶，提示与按钮消失
 - [ ] 置顶撤销竞态：开启开关时若 `unpinSession` 尚未返回就再次出现新置顶，放行后新置顶也应被撤销，并提示「置顶已关闭，已自动取消置顶」；撤销进行中关闭开关后，插件不得再为之后的置顶发送 `unpinSession`（已发出的单次请求可能仍完成，属预期）；再次开启可重新隐藏置顶按钮并撤销置顶
 - [ ] 置顶策略降级：若 `pin` 占位器注册失败或 `workspaces.list.subscribe` 不可用，出现一次「置顶策略未能完全生效，请检查 DSH 版本兼容性」提示，面板/标记功能不崩溃；`pinnedSessionIds` 读不到时提示「置顶服务暂时不可用」而不是当作空列表
-- [ ] Host 版本探测：让 Client 新于 Host（如新增 Remote 后只刷新 Client）时，面板显示「Host 服务版本过旧，请重载插件以更新 Host 服务」而非空态/逐次调用失败；重载 Host 后自动恢复，无需刷新页面
+- [ ] Host 版本握手：让 Client 新于 Host（如新增 Remote 后只刷新 Client）时，面板显示「稍后的标记暂时不可用 — Host 服务版本过旧，请重载插件以更新 Host 服务」而非空态/逐次调用失败；重载 Host 后点「重试」（或窗口重新聚焦）恢复，无需刷新页面
 - [ ] 可访问性：开关有 `role="switch"`、`aria-checked` 与 `aria-describedby`（指向说明文字 id）；在面板中用 × 移出某行后，键盘焦点回到面板标题而不是落到页面 `<body>`
 - [ ] 英文界面热重载：若 locale 字典注册被旧命名空间占用，且 DSH 当前语言为英文，侧栏入口显示 `Later`、面板与开关文案为英文，不得回退成中文
 
@@ -197,7 +197,7 @@ pnpm test
 - [ ] `ctx.remote.$mount(contribution)` 仍接受 `{ package, descriptors }`；客户端描述符 id 为 `sessionLater/getState`、`sessionLater/setLater`、`sessionLater/setPinDisabled`、`sessionLater/setTags`、`sessionLater/renameTag`、`sessionLater/deleteTag`，`namespace`/`service` 均为 `sessionLater`；Host 方法返回 `{ ok: true, value }` / `{ ok: false, error }`；卸载函数可释放
 - [ ] `sessionLater/setTags(sessionId, tags)` 仅允许已标记会话，替换该条目的完整标签数组并返回 `LaterState`；`tags` 为字符串数组、最多 5 个、每个 1–24 个码点；Host 负责规范化（NFC、trim、去 `#`、合并空白）与大小写不敏感去重；状态载荷中 `LaterItem.tags?: string[]` 可选、空列表省略，`LaterState.version` 仍为 `1`
 - [ ] `sessionLater/renameTag(from, to)` 与 `sessionLater/deleteTag(tag)` 在所有条目上原子执行（不区分大小写匹配；重命名到已有标签时去重；来源不存在为 no-op）；返回完整 `LaterState`；任一失败不产生部分写入
-- [ ] Client 启动时对 `remote.sessionLater` 做能力探测：缺任一必需方法时显示「Host 服务版本过旧」，不 attach 缺方法的 api；Host 重载后自动恢复
+- [ ] Host 的 `getState` 返回 `{ ...LaterState, api: 2 }`（`api` 为运行时字段，不落盘）；Client 的 `remoteApi.getState` 检查 `api >= HOST_API_VERSION`，否则抛 `hostOutdated` 让 `refresh()` 进入 error。老 Client 会忽略 `api`，新 Host 向后兼容
 - [ ] 官方工作区 Remote 仍可通过 `ctx.get('remote.workspace')` / `ctx.remote.workspace` 访问：`unpinSession({ sessionId })` 返回 RemoteResult（`{ ok: true, value: { pinnedSessionIds } }` 或 `{ ok: false, error }`），成功后会更新 `ctx.workspaces.list` 的 `pinnedSessionIds`。注意它不是 `inject` 项，只是尽力获取的官方可选能力
 - [ ] Host 侧仍通过 `exports['./typert']` 提供 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、`invocations` 为六个方法描述符），`SessionLaterService` 继承 `TypertRemoteService` 并在构造后由 `Remote(name)` 初始器在原型上注册标记
 - [ ] Host 侧 `static inject = ['storage', 'storage.backend.json', 'typert']` 仍有效；`ctx.storage.backend.get('json')` 返回带 `kv.open()` 的后端；JSON KV 单元描述符 `{ name: 'session_later', version: 1, tables: [], hasGlobal: true }` 可打开；`unit.loadAll()` / `setGlobal()` / `close()` 存在；`Service.init` 仍会被 Cordis 调用；全局状态允许可选 `pinDisabled: boolean`（旧数据无此字段仍须可读）
@@ -238,7 +238,7 @@ pnpm test
 | 标签按钮点了没反应或一直不可用 | 面板 `phase` 是否 `ready`；该会话是否在 `pending`；Host 是否已重载含 `setTags` 的新版本（新增 Remote 后仅刷新 Client 会 404）；确认构建产物含 `setTags` 与 `dsl-tag-editor` |
 | 标签保存失败或提示「未标记为稍后」 | 看 Toast / 横幅信息（字符限制、最多 5 个、未标记会话）；确认会话仍在「稍后」中（可能已在另一窗口被移出）；检查 Host 日志与 `session_later.json` 的 `tags` |
 | 标签筛选结果不对 | 多选标签是 AND（需同时包含）；搜索词与标签也是 AND；「未加标签」与具体标签互斥；已不存在的标签会被忽略；确认没有被旧版窗口写丢 `tags` |
-| 面板提示「Host 服务版本过旧，请重载插件以更新 Host 服务」 | Client 已更新而 Host 仍是旧代码（缺少 `setTags`/`renameTag`/`deleteTag` 等方法）。在插件页重载本插件或重启 DSH；重载后自动恢复，不要把 Host 降级 |
+| 面板提示「Host 服务版本过旧，请重载插件以更新 Host 服务」 | Client 已更新而 Host 仍是旧代码（`getState` 结果没有足够的 `api` 标记）。在插件页重载本插件或重启 DSH；重载后点「重试」或重新聚焦窗口即恢复，不要把 Host 降级 |
 | 批量加标签整批没生效 | 是否有选中的会话已达 5 个标签上限（会整批不执行并提示数量）；批量操作是逐条 `setTags`，部分失败看各条 Toast / 横幅；先减少所选或移除旧标签 |
 | 标签重命名 / 删除没反应或报错 | 是否处于 `tagPending`（在途时禁用）；新名称是否合法（1–24 字符、无控制字符）；看 Toast/横幅原因；`renameTag`/`deleteTag` 与 Host 版本是否匹配 |
 | 置顶失败后看不到「重试取消置顶」 | 仅当开关开启且 `workspaces.pinnedSessionIds` 仍有值时显示；检查 `useWorkspaces` 快照是否更新（窗口重新聚焦/通知）；必要时关闭再开启开关 |

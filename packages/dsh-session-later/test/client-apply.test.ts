@@ -33,7 +33,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
   let hostState: any = { version: 1, items: initialItems, ...(options.pinDisabled ? { pinDisabled: true } : {}) }
   const calls: string[] = []
   const host: any = {
-    async getState() { calls.push('getState'); return { ok: true, value: structuredClone(hostState) } },
+    async getState() { calls.push('getState'); return { ok: true, value: { ...structuredClone(hostState), api: 2 } } },
     async setLater(sessionId: string, later: boolean) {
       calls.push(`setLater:${sessionId}:${later}`)
       const exists = hostState.items.some((item: any) => item.sessionId === sessionId)
@@ -849,17 +849,35 @@ describe('built Client bundle against a DSH-shaped context', () => {
   })
 
 
-  it('flags an outdated Host that lacks a newer Remote method instead of failing per call', async () => {
+  it('flags an outdated Host via the getState api marker and recovers after Host catches up', async () => {
     const { exports } = await loadBundle()
     const harness = createHarness([])
-    delete harness.host.deleteTag
+    const originalGetState = harness.host.getState
+    // An old Host has no runtime `api` marker even though the Client-side
+    // namespace still exposes every method from its own descriptors.
+    harness.host.getState = async () => ({ ok: true, value: { version: 1, items: [] } })
     await exports.apply(harness.ctx)
     const html = renderToStaticMarkup(harness.slots.get('main|session-later')!.render({ ...harness.standardProps }))
     expect(html).toContain('Host 服务版本过旧')
     expect(html).not.toContain('还没有稍后的会话')
+    expect(html).toContain('重试')
     const actions = await harness.menus.get('session-later.toggle').resolve({ sessionId: 's1' }, new AbortController().signal)
     expect(actions[0].disabled).toBe(true)
-    expect(harness.calls).toEqual([])
+
+    // Once the Host is reloaded, a retry (or any refresh) recovers without a page reload.
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    expect(container.textContent).toContain('Host 服务版本过旧')
+    harness.host.getState = originalGetState
+    await clickElement(Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === '重试')!)
+    expect(container.textContent).not.toContain('Host 服务版本过旧')
+    expect(container.textContent).toContain('还没有稍后的会话')
+    await act(async () => { root.unmount() })
+    container.remove()
     await harness.disposeAll()
   })
 

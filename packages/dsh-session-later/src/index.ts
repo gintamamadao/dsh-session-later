@@ -1,7 +1,7 @@
 import { Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionLaterStore } from './store.js'
-import { REMOTE_NAMESPACE, type LaterState } from './shared.js'
+import { HOST_API_VERSION, REMOTE_NAMESPACE, type LaterState } from './shared.js'
 
 /**
  * Host half of the Later plugin.
@@ -24,8 +24,10 @@ export class SessionLaterService extends TypertRemoteService {
     await this.store.open()
   }
 
-  getState(): LaterState {
-    return this.store.snapshot()
+  getState(): LaterState & { api: number } {
+    // `api` is a runtime capability marker for the Client's version handshake;
+    // it is never persisted (the store only writes LaterState).
+    return { ...this.store.snapshot(), api: HOST_API_VERSION }
   }
 
   setLater(sessionId: string, later: boolean): Promise<LaterState> {

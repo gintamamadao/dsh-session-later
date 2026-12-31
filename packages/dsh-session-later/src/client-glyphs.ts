@@ -50,7 +50,7 @@ export function TagGlyph({ size = 15 }: { size?: number }): React.ReactNode {
 }
 
 export function chip(kind: string, label: string, dot: boolean): React.ReactNode {
-  return h('span', { className: `dsl-chip ${kind}` },
+  return h('span', { key: kind, className: `dsl-chip ${kind}` },
     dot ? h('span', { className: 'dsl-chip-dot', 'aria-hidden': 'true' }) : null,
     label)
 }

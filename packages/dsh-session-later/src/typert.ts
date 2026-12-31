@@ -18,6 +18,8 @@ const stateSchema = () => z.object({
   version: z.literal(1),
   items: z.array(itemSchema()),
   pinDisabled: z.boolean().optional(),
+  // Runtime-only capability marker attached by SessionLaterService.getState.
+  api: z.number().int().positive().optional(),
 }).strict()
 
 const stringSchema = () => z.string().min(1)
@@ -110,7 +112,7 @@ export const TYPERT = {
       key: REMOTE_NAMESPACE,
       exportName: 'SessionLaterService',
       members: [
-        { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState" },
+        { kind: 'method', name: 'getState', signature: "@Remote('getState') getState(): LaterState & { api: number }" },
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[]): Promise<LaterState>" },

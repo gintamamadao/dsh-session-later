@@ -52,7 +52,7 @@ describe('Host service in a real Cordis context', () => {
     expect(typeof service.setLater).toBe('function')
     expect(service.typertRemote).toMatchObject({ serviceKey: 'sessionLater', namespace: 'sessionLater' })
     expect(host.stats()).toEqual({ openCount: 1, closeCount: 0 })
-    expect(service.getState()).toEqual({ version: 1, items: [] })
+    expect(service.getState()).toEqual({ version: 1, items: [], api: 2 })
 
     const marked = await service.setLater('session-alpha', true)
     expect(marked.items).toHaveLength(1)
@@ -62,7 +62,7 @@ describe('Host service in a real Cordis context', () => {
     // Idempotent and removable.
     expect(await service.setLater('session-alpha', true)).toEqual(marked)
     expect(await service.setLater('session-alpha', false)).toEqual({ version: 1, items: [] })
-    expect(service.getState()).toEqual({ version: 1, items: [] })
+    expect(service.getState()).toEqual({ version: 1, items: [], api: 2 })
 
     // A storage failure rejects the method and leaves the visible state untouched.
     await service.setLater('session-beta', true)
