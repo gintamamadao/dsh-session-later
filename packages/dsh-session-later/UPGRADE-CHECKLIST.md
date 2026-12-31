@@ -7,6 +7,7 @@
 - 环境要求：Node.js 22+、pnpm 11
 - 升级前先记录：旧 DSH 版本 → 新 DSH 版本；插件版本 / 提交哈希；本机 profile 使用本地 `link:` 还是 npm 版本
 - 升级前建议先读 DSH 的升级说明，并保留上一个可用的插件版本，方便回退
+- 设计不变量、失败模式与完整 DSH 依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)；本清单用于逐项回归
 
 ## 1. 自动检查（约 1 分钟）
 
@@ -27,7 +28,7 @@ pnpm test
 - [ ] `git status` 只有预期的升级改动（或干净）
 - [ ] 类型检查通过（源码 `strict: true`；测试配置单独通过）
 - [ ] 构建通过，并生成 `dist/index.js`、`dist/typert.js`、`dist/store.js`、`dist/shared.js`、`dist/view.js`、`dist/later-client-store.js`、`dist/client.js`
-- [ ] 全部 Vitest 测试通过（当前 6 个测试文件 / 54 项：存储与校验、真实 Cordis 宿主服务、视图模型、客户端状态、真实 Client bundle 的 jsdom 应用（含 React DOM 驱动置顶开关）、构建与打包契约）
+- [ ] 全部 Vitest 测试通过（当前 6 个测试文件 / 60 项：存储与校验、真实 Cordis 宿主服务、视图模型、客户端状态、真实 Client bundle 的 jsdom 应用（含 React DOM 驱动置顶开关、Remote 未挂载错误态、英文 locale 回退、置顶失败/竞态/中途关闭/降级提示）、构建与打包契约）
 - [ ] 构建产物包含当前实现的关键标识（以下命令应输出非零计数）：
 
   ```bash
@@ -96,6 +97,8 @@ pnpm test
 - [ ] 在侧栏恢复归档后，该行可正常点击打开（标记未丢失）
 - [ ] 手工制造失效项（仅在 DSH 停止时，备份后向 `session_later.json` 的 `items` 加一条不存在的 `sessionId`，再启动 DSH）：显示「已失效」、排最后、点击提示「对应的会话已不在 DSH 中」；可用 × 移出；测试后恢复备份 / 删除该测试项
 - [ ] 面板对加载中、Host 不可用有明确提示；Host 不可用（Remote 尚未挂载）时不显示无效的「重试」按钮
+- [ ] Remote 一直未挂载（Host 服务未激活）时，面板显示「稍后的标记暂时不可用」错误横幅（带原因），不显示「还没有稍后的会话」空态、不显示「正在读取稍后的会话」加载文案；会话菜单项为禁用态「稍后标记暂时不可用」，行内书签按钮禁用；面板没有「重试」按钮（无 api 时重试无效）。若之后服务出现，面板应自动恢复（无需刷新页面）
+- [ ] Host 已连接但某次读取/写入失败：横幅显示错误可关闭；随后一次成功刷新（切回窗口 / 另一窗口变更通知）后旧错误横幅消失
 
 ### 3.6 多窗口与热重载
 
@@ -115,6 +118,11 @@ pnpm test
 - [ ] 再次点击开关关闭：开关变灰（`aria-checked="false"`），提示「已恢复置顶功能」；`pinDisabled` 从状态中移除；会话行悬停的置顶按钮恢复，菜单置顶可正常使用；之前被取消的置顶不会自动恢复（需手动重新置顶，测试后恢复原置顶）
 - [ ] 多窗口：在一个窗口开启 / 关闭后，另一个窗口的开关状态、行内置顶按钮与置顶列表同步变化
 - [ ] 已知限制确认（不是回归）：开关开启期间，会话菜单里的「置顶会话」项仍然可见（DSH 0.4.0-rc.2 没有公开 API 移除其它插件的原生菜单项）；点击后由监听器撤销。该限制已写入 README、locale 描述与本清单
+- [ ] 置顶撤销失败路径（可用故障注入测试或临时让 `unpinSession` 失败）：开关仍保持开启并持久化、置顶保留、只尝试一轮（不出现短时间内反复调用/热循环），提示「取消置顶失败: …」；恢复服务后关闭再开启开关可重试成功
+- [ ] 置顶撤销竞态：开启开关时若 `unpinSession` 尚未返回就再次出现新置顶，放行后新置顶也应被撤销，并提示「置顶已关闭，已自动取消置顶」；撤销进行中关闭开关后，插件不得再为之后的置顶发送 `unpinSession`（已发出的单次请求可能仍完成，属预期）；再次开启可重新隐藏置顶按钮并撤销置顶
+- [ ] 置顶策略降级：若 `pin` 占位器注册失败或 `workspaces.list.subscribe` 不可用，出现一次「置顶策略未能完全生效，请检查 DSH 版本兼容性」提示，面板/标记功能不崩溃；`pinnedSessionIds` 读不到时提示「置顶服务暂时不可用」而不是当作空列表
+- [ ] 可访问性：开关有 `role="switch"`、`aria-checked` 与 `aria-describedby`（指向说明文字 id）；在面板中用 × 移出某行后，键盘焦点回到面板标题而不是落到页面 `<body>`
+- [ ] 英文界面热重载：若 locale 字典注册被旧命名空间占用，且 DSH 当前语言为英文，侧栏入口显示 `Later`、面板与开关文案为英文，不得回退成中文
 
 ## 4. 数据、隐私与边界（约 2 分钟）
 
@@ -130,19 +138,21 @@ pnpm test
 
   只包含 `sessionId` 与 `markedAt`（以及可选的置顶开关 `pinDisabled: true`）；不包含标题副本、会话正文、消息、标签、工作区内容或路径。
 - [ ] 重启 DSH 后，已标记会话仍在「稍后」列表中（测试后移出，恢复干净状态）
-- [ ] 标记 / 移出不会写入会话日志，不改变会话内容，不调用 `pinSession` / `unpinSession` / `archiveSession` / `unarchiveSession` / `sessionStatus`；原生置顶、归档与未读状态保持原样
+- [ ] 标记 / 移出不会写入会话日志，不改变会话内容；开关关闭时不调用 `pinSession` / `unpinSession`，任何情况下都不调用 `archiveSession` / `unarchiveSession` / `sessionStatus`；归档与未读状态保持原样。**唯一例外**：主动开启「关闭置顶功能」时，插件会经官方 `unpinSession` 取消置顶（并撤销开启期间的新置顶），关闭开关不会自动恢复
 - [ ] 插件不发起网络请求、不加遥测；跨窗口只发同源 `BroadcastChannel` 的 `'changed'` 通知，数据始终以 Host 的 `getState` 为准
 - [ ] 开启「关闭置顶功能」时，插件只读取客户端的 `pinnedSessionIds` 并调用官方 `remote.workspace.unpinSession({ sessionId })`；不会直接改写 `workspace.json`，不修改 `workspaces` / `remoteAccess` 等服务，也不注入 CSS 隐藏原生菜单
 - [ ] 损坏保护：在 DSH 停止时备份 `session_later.json`，把文件改成非法 JSON、未知 `version`、重复 `sessionId` 或负数 `markedAt` 后启动 DSH：Host 的 `sessionLater` 服务不应激活，文件保持原样不被清空或覆盖；恢复备份并重启即可。若前端抢在 Host 之前渲染，应显示「稍后的标记暂时不可用」而不是空列表
 - [ ] 存储写入失败（可在测试中用只读目录 / 故障注入模拟）：前端保留旧状态并提示错误，不崩溃、不重试死循环
-- [ ] 若 `unpinSession` 调用失败（权限不足、服务缺失等）：开关状态仍按 Host 持久化结果为准，面板/Toast 显示「取消置顶失败」或「置顶服务暂时不可用」，不崩溃；日志中不应出现凭据或会话正文
+- [ ] 若 `unpinSession` 调用失败（权限不足、服务缺失等）：开关状态仍按 Host 持久化结果为准，面板/Toast 显示「取消置顶失败」或「置顶服务暂时不可用」，不崩溃、不热循环重试；日志中不应出现凭据或会话正文
 - [ ] 禁用或卸载插件：入口、菜单、徽标消失，会话本身不受影响；`session_later.json` 不被自动删除；重新启用后恢复
 
 ## 5. 升级后重点检查的 DSH 契约
 
 以下都是本插件依赖的点。升级后如出现异常，优先对照官方包源码 / README / `cordis_inspect` 检查：
 
-- [ ] `src/client.ts` 的 `inject` 仍为 `['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`ctx.uiWorkspace.openSession(sessionId)` 仍会打开会话并切回 `conversation` 主面板（缺少 `uiWorkspace` 时 apply 能成功，但点击面板行会抛错）；`ctx.workspaces.list.getSnapshot().pinnedSessionIds` 与 `.subscribe(listener)` 仍可用（置顶开关监听器依赖）
+- [ ] `src/client.ts` 的 `inject` 仍为 `['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`ctx.uiWorkspace.openSession(sessionId)` 仍会打开会话并切回 `conversation` 主面板（缺少 `uiWorkspace` 时 apply 能成功，但点击面板行会抛错）；`ctx.workspaces.list.getSnapshot().pinnedSessionIds` 与 `.subscribe(listener)` 仍可用（置顶开关监听器依赖）。`remote.workspace` **不在** `inject` 中，只是可选依赖；缺失时 `unpinSession` 拿不到，插件提示「置顶服务暂时不可用」而不崩溃
+- [ ] `ctx.plugin({ inject: ['remote.sessionLater'], apply })` 在服务永不出现时 `fiber.await()` 仍会 settle；插件必须能在此时检测到 `remoteAttached === false` 并进入 `error`（不能永久 loading）。若 DSH 改了 `fiber.await()` 语义（例如永不 settle），需改为额外超时/探测并同步本清单与 `ARCHITECTURE.md`
+- [ ] 客户端状态镜像语义未变：一次成功的 `refresh()` 会清除旧的 `lastError`；`sessions.phase` 仅 `ready` 才参与「失效」判断（未来若新增 `error`/`loading` 等 phase 仍按未知处理）；`pendingInteraction` 是对象或 `undefined`
 - [ ] Client Slots 仍存在且语义未变：`sidebar.workspaces.session.row.action`（list，root，owner props `{ sessionId, displayTitle }`，hoverless 设备隐藏）、`sidebar.session.row.trailing`（list，非交互，owner props `{ sessionId }`）、`sidebar.panellist`（owner props `{ size, active }`）、`sidebar.panellist.trailing`（owner props `{ wide, active }`，渲染在面板按钮内部、不可放交互元素）、`main`（keyed）、`contextMenu.icon`（keyed）
 - [ ] Slot 列表的 id/priority 影子规则未变：同一 list slot 中相同 `id` + 相同 `priority` 的重复注册会抛错；同一 `(slot,id)` 可注册不同 priority，**priority 数值最低者渲染**；释放更高优先（更小数值）的注册后原生项恢复。置顶占位器依赖此规则：`id: 'pin', order: 200, priority: -1` 覆盖原生 `id: 'pin', order: 200, priority: 0` 并渲染 `null`，开关关闭时必须 dispose 才能恢复原生置顶按钮
 - [ ] 这些插槽仍传入标准 props：`useSessions`、`useWorkspaces`、`useSessionStatus` 等 snapshot hooks。实际字段形状：
@@ -153,15 +163,17 @@ pnpm test
 - [ ] `ctx.contextMenus.register({ id, target: 'session', order, resolve })` 仍可用；`resolve({ sessionId }, signal)` 返回 `{ id, label, icon: { key }, run }` 数组；`ctx.contextMenus.notify(text, ok)` 仍弹出 toast；菜单项仍显示在置顶/重命名等原生动作之间
 - [ ] 会话菜单的原生置顶项仍由 `dsh-client-ui-workspace` 以 `target: 'session', id: 'session.pin'` 注册，且 `ctx.contextMenus.register` 仍对同一 `target + id` 去重、没有删除其它 provider 的公开 API。若未来 DSH 提供官方移除/隐藏原生菜单项的能力，应将置顶开关改为隐藏该项，并移除“菜单仍显示”的限制说明
 - [ ] `ctx.locale.register(ns, { zh, en })` 仍返回 disposer，并对重复的 `ns + locale` 抛错；`ctx.locale.bind(ns)` 返回的翻译函数未命中时返回 key。`apply` 在基础命名空间被旧热重载占用时会注册临时私有命名空间，`tr` 未命中时回退到内置 `DICT`
+- [ ] 语言回退依赖 `ctx.locale.getLocale()`（或 `getSnapshot()`）返回 `{ active, locales, revision }`；`active` 为 `zh*` 时回退中文，其它回退英文。若 DSH 改了快照字段名或 `active` 不再是语言码，需更新 `src/client.ts` 的 `fallbackLang` 并在 jsdom fake 中同步（当前 fake 提供 `getLocale/getSnapshot`）
 - [ ] `ctx.remote.$mount(contribution)` 仍接受 `{ package, descriptors }`；客户端描述符 id 为 `sessionLater/getState`、`sessionLater/setLater`、`sessionLater/setPinDisabled`，`namespace`/`service` 均为 `sessionLater`；Host 方法返回 `{ ok: true, value }` / `{ ok: false, error }`；卸载函数可释放
-- [ ] 官方工作区 Remote 仍可通过 `ctx.get('remote.workspace')` / `ctx.remote.workspace` 访问：`unpinSession({ sessionId })` 返回 RemoteResult（`{ ok: true, value: { pinnedSessionIds } }` 或 `{ ok: false, error }`），成功后会更新 `ctx.workspaces.list` 的 `pinnedSessionIds`
+- [ ] 官方工作区 Remote 仍可通过 `ctx.get('remote.workspace')` / `ctx.remote.workspace` 访问：`unpinSession({ sessionId })` 返回 RemoteResult（`{ ok: true, value: { pinnedSessionIds } }` 或 `{ ok: false, error }`），成功后会更新 `ctx.workspaces.list` 的 `pinnedSessionIds`。注意它不是 `inject` 项，只是尽力获取的官方可选能力
 - [ ] Host 侧仍通过 `exports['./typert']` 提供 `TYPERT`（`package: 'dsh-session-later'`、`face: 'host'`、`invocations` 为三个方法描述符），`SessionLaterService` 继承 `TypertRemoteService` 并在构造后由 `Remote(name)` 初始器在原型上注册标记
 - [ ] Host 侧 `static inject = ['storage', 'storage.backend.json', 'typert']` 仍有效；`ctx.storage.backend.get('json')` 返回带 `kv.open()` 的后端；JSON KV 单元描述符 `{ name: 'session_later', version: 1, tables: [], hasGlobal: true }` 可打开；`unit.loadAll()` / `setGlobal()` / `close()` 存在；`Service.init` 仍会被 Cordis 调用；全局状态允许可选 `pinDisabled: boolean`（旧数据无此字段仍须可读）
 - [ ] 依赖包版本与 DSH 运行时匹配：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`（均为运行时依赖；Host 通过 `tsc` 输出 ESM，未打包进 bundle）；`react` 仍是 Client 的 external，不能打进 `dist/client.js`
 - [ ] `package.json` 的 `exports` 仍包含 `.`、`./client`、`./typert`、`./locale/*.json`、`./icon`、`./package.json`；`dsh.bundle.patch` 与 `dsh.client`（`platform: 'web'`、`immediately: true`、`inject` 列表）仍被 DSH 识别
 - [ ] `engines.dsh` 仍覆盖新版本；DSH 进入新版本线（例如 0.5+）时更新范围并完整回归
 - [ ] 主题 token 仍存在：`--dsw-alias-bg-base`、`-bg-layer-1`、`-bg-layer-2`、`-border-l1/-l2`、`-brand-primary`、`-label-primary/-secondary`、`-state-error/success/warn-primary`；若更名，外观会降级但不影响功能，需按新 token 修正
-- [ ] `ctx.effect` / `ctx.slots.inject` / `ctx.on` 等清理语义未变：插件卸载、HMR 重载后所有插槽、context menu 项、Remote 挂载、`BroadcastChannel`、`window` 焦点监听与 locale 字典都被释放，重新 `apply` 不报重复注册
+- [ ] `ctx.effect` / `ctx.slots.inject` / `ctx.on` 等清理语义未变：插件卸载、HMR 重载后所有插槽、context menu 项、Remote 挂载、`BroadcastChannel`、`window` 焦点监听与 locale 字典都被释放，重新 `apply` 不报重复注册；卸载还会使置顶协程的 `pinGeneration` 失效并释放 blocker/watcher，不留下悬挂的 `unpinSession` 后续调用
+- [ ] 新增 Host Remote 方法后：仅热重载 Client 会得到 404（Host 仍是旧定义）；必须重新启用/重载插件条目（如 `plugin_manager set_plugin` 重新启用同一条目）或重启 DSH，再验证 Remote 调用
 
 ## 6. 常见故障速查
 
@@ -182,8 +194,11 @@ pnpm test
 | 存储损坏后插件不加载，或面板报「数据版本不兼容或已损坏」 | 这是有意的保护：Host 拒绝覆盖原数据。停止 DSH，备份后修正或删除 `session_later.json`，再重启；不要把损坏文件留在运行目录 |
 | HMR 后插件消失 / 报重复注册 | 查看页面同步错误与插件页「重试本页面同步」；确认 `ctx.effect` 清理器、locale 重复注册回退与临时命名空间均生效；必要时刷新页面或重启 DSH |
 | 面板历史旧文案（例如仍显示「点击时钟」） | 热重载遗留 locale 字典；刷新页面，或确认 `apply` 已为本次 fiber 注册独立命名空间 |
-| 打开「关闭置顶功能」开关但会话行置顶按钮仍在 | 置顶占位器是否以 `id: 'pin'`、`priority: -1` 成功注册（`cordis_inspect` 查 `sidebar.workspaces.session.row.action` 的有效项）；若同优先级注册会抛重复错误；插件是否已加载最新构建 |
-| 开关开启后已有置顶没有取消 | `ctx.workspaces.list.getSnapshot().pinnedSessionIds` 是否仍有值；`ctx.get('remote.workspace').unpinSession` 是否可用并返回 `ok: true`；查看「取消置顶失败」/「置顶服务暂时不可用」提示与宿主日志；`pinDisabled` 是否已写入 `session_later.json` |
+| 打开「关闭置顶功能」开关但会话行置顶按钮仍在 | 置顶占位器是否以 `id: 'pin'`、`priority: -1` 成功注册（`cordis_inspect` 查 `sidebar.workspaces.session.row.action` 的有效项）；若同优先级注册会抛重复错误；插件是否已加载最新构建；是否出现「置顶策略未能完全生效」提示 |
+| 开关开启后已有置顶没有取消或只取消了一部分 | `ctx.workspaces.list.getSnapshot().pinnedSessionIds` 是否仍有值；`ctx.get('remote.workspace').unpinSession` 是否可用并返回 `ok: true`；查看「取消置顶失败」/「置顶服务暂时不可用」提示与宿主日志；`pinDisabled` 是否已写入 `session_later.json`。失败后无进展保护会停止重试：修复服务后关闭再开启开关以重试 |
+| 开启后出现「置顶策略未能完全生效，请检查 DSH 版本兼容性」 | 置顶占位器或 `workspaces.list` 监听不可用：核对原生 `pin` 是否仍为 `order: 200, priority: 0`、插槽 list 的「同 id 同 priority 抛错 / 最低 priority 渲染」规则是否变化、`ctx.workspaces.list.subscribe` 是否存在；其它标记功能不受影响 |
+| 面板错误横幅在 Host 恢复后仍不消失 | 一次成功的 `store.refresh()` 应清除 `lastError`；检查刷新是否真的发生（窗口 focus / BroadcastChannel / 重试）；若无 api 则不会刷新 |
+| Remote 未挂载时面板一直显示加载或空态 | `namespaceFiber.await()` 后是否检查 `remoteAttached` 并 `store.fail`；`phase === 'error'` 且为空时是否走「仅错误横幅」分支；`canRetry()` 是否在无 api 时返回 false |
 | 关闭开关后原生置顶按钮没有恢复 | 置顶占位器是否已释放（`pinDisabled` 变为移除 / false 时 `removePinBlocker`）；检查 `sidebar.workspaces.session.row.action` 是否只剩原生 `pin`；必要时刷新页面或重载插件 |
 | 关闭置顶期间会话菜单里仍有「置顶会话」 | 预期限制：DSH 没有公开 API 移除原生会话菜单项；选择它会被监听器立即取消并提示「置顶已关闭，已自动取消置顶」。若未被取消，检查 `workspaces.list.subscribe` 与 `remote.workspace.unpinSession` |
 | 开启置顶开关后之前被取消的置顶没回来 | 预期行为：关闭开关只恢复置顶能力，不恢复被取消的置顶；需要手动重新置顶 |

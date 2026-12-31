@@ -16,17 +16,18 @@
 
 ## 维护边界
 
-- 「稍后」是插件自有的手动标记：不写入会话日志，不调用 DSH 的 `pinSession` / `archiveSession` / `sessionStatus`，不修改置顶、归档、未读状态，不保存会话正文或标题副本（只存 `sessionId` 与 `markedAt`）。
+- 「稍后」是插件自有的手动标记：不写入会话日志，不调用 DSH 的 `pinSession` / `archiveSession` / `sessionStatus`，不保存会话正文或标题副本（只存 `sessionId` 与 `markedAt`）。**默认不修改置顶、归档、未读状态**；唯一例外是用户主动开启「关闭置顶功能」时，经官方 `remote.workspace.unpinSession` 取消置顶（见下条）。文档与文案不要把默认行为写成绝对承诺。
 - 打开会话不会清除标记；只有「移出稍后」（行内按钮、菜单、面板 ×）才清除。归档会话保留并标注；已不存在的会话显示为失效；这不是 bug。
-- 「关闭置顶功能」开关（`pinDisabled: true`）开启时：隐藏会话行置顶按钮，并通过官方 `ctx.remote.workspace.unpinSession({ sessionId })` 取消所有 `pinnedSessionIds`；同时监听 `ctx.workspaces.list`，发现有新的置顶就立即取消并提示。关闭开关只恢复行内置顶按钮，不自动重新置顶。不要为此修改 `ctx.workspaces` / `ctx.remoteAccess` 等共享服务，也不要注入 CSS 去隐藏 DOM。
+- 「关闭置顶功能」开关（`pinDisabled: true`）开启时：隐藏会话行置顶按钮，并通过官方 `ctx.remote.workspace.unpinSession({ sessionId })` 取消所有 `pinnedSessionIds`；同时监听 `ctx.workspaces.list`，发现有新的置顶就立即取消并提示。关闭开关只恢复行内置顶按钮，不自动重新置顶。不要为此修改 `ctx.workspaces` / `ctx.remoteAccess` 等共享服务，也不要注入 DOM/CSS 去隐藏原生控件。实现约定：`pinGeneration` 使关闭/卸载后的在途协程不再发后续 RPC；`unpinAgain`/`pendingBlockedAnnounce` 不丢在途事件；同一轮 pinned key 无变化或达到 5 轮上限即停止，避免失败热循环；`readPinnedSessionIds()` 返回 `null` 表示未知（不是空）；blocker 注册或 watcher 订阅失败只提示一次 `pinPolicyUnavailable`，不得阻断其它功能。上述行为在 `test/client-apply.test.ts` 有回归测试。
 - DSH 目前没有公开 API 移除其它插件注册的会话菜单项（`contextMenus.register` 按 `target + id` 去重且原生 `session.pin` 无法由第三方释放），所以关闭置顶期间会话菜单里的「置顶会话」仍会显示；只能靠上述监听器自动撤销，并必须在文档中如实说明这一限制。
 - Host 侧只暴露 `getState` / `setLater` / `setPinDisabled` 三个 Remote 方法；持久化只使用 JSON KV 单元 `session_later`。数据损坏或版本未知时必须拒绝启动并保持原数据不动，不能静默清空。
 - 不发起网络请求，不加遥测/上报，不把用户数据发送到第三方；唯一的跨窗口通信是浏览器同源 `BroadcastChannel`，只传 `'changed'` 通知，状态始终以 Host 为准。
-- Client 只使用 DSH 公开插槽、服务与标准 props（`inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`useSessions` / `useWorkspaces` / `useSessionStatus`），不要 `require('@deepseek-ai/dsh-*')` 客户端包，也不要直接写宿主 DOM。
+- Client 只使用 DSH 公开插槽、服务与标准 props（`inject: ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace', 'workspaces']`；`useSessions` / `useWorkspaces` / `useSessionStatus`），不要 `require('@deepseek-ai/dsh-*')` 客户端包，也不要直接写宿主 DOM。`remote.workspace` 不在 `inject` 中，只能作为可选依赖通过 `ctx.get('remote.workspace') ?? ctx.remote.workspace` 尽力获取，缺失时降级提示。全部 DSH 依赖与证据见 `packages/dsh-session-later/ARCHITECTURE.md` 第 9 节。
 - 主题颜色只用 DSH 主题 token（`--dsw-alias-*`；当前使用 bg-base / bg-layer-1 / bg-layer-2 / border-l1 / border-l2 / brand-primary / label-primary / label-secondary / state-error-primary / state-success-primary / state-warn-primary），不要写死浅色或深色颜色。
 - 图标使用自绘书签（未标记空心、已标记琥珀色实心），不要换回时钟——「自动化任务」已使用时钟，会重复；也不要直接复制第三方品牌素材。
 - 必须兼容 `packages/dsh-session-later/package.json` 中 `engines.dsh` 声明的 DSH 版本（当前 `^0.4.0-rc.1`，已在 0.4.0-rc.2 上实测）。DSH 升级后先跑完整测试，再按 `UPGRADE-CHECKLIST.md` 回归。
-- 保持 `locale/en.json`、`locale/zh.json`、`src/client.ts` 的 `DICT`、`README.md`、`UPGRADE-CHECKLIST.md` 与当前显示名、图标、用户可见行为一致；中英文案 key 必须一一对应。
+- 保持 `locale/en.json`、`locale/zh.json`、`src/client.ts` 的 `DICT`、`README.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md` 与当前显示名、图标、用户可见行为一致；中英文案 key 必须一一对应。
+- 客户端健壮性约定：Host Remote 永远未挂载时 `apply` 必须在 `namespaceFiber.await()` 后检测 `remoteAttached` 并 `store.fail(...)`，不能停在 loading；`refresh()` 成功要清除 `lastError`；`sessionsLoaded` 仅当 `sessions.phase === 'ready'`（其它 phase 视为未知，不标失效）；locale 回退语言按 `ctx.locale.getLocale()/getSnapshot()` 的 `active` 选择（`zh*` → 中文，否则英文）；`phase === 'error'` 且列表为空时不显示空态/加载文案；菜单在 `phase !== 'ready'` 时返回 disabled 项；`pending` 期间菜单点击提示「正在更新…」；置顶策略安装失败/watcher 缺失要提示兼容性问题。修改这些路径时同步补 `test/client-apply.test.ts` / `test/client-store.test.ts` / `test/view.test.ts`。
 
 ## 开发与检查
 
@@ -40,7 +41,7 @@ pnpm test            # 先构建 dist/，再跑全部 Vitest 测试
 pnpm test:later      # 仅构建并测试本插件
 ```
 
-- 提交前必须通过 `pnpm typecheck` 与全部 Vitest 测试（源码与测试两套 tsconfig；当前 6 个测试文件 / 54 项：`test/host-service.test.ts` 在真实 Cordis 上下文验证 Host 服务，`test/client-apply.test.ts` 在 jsdom 加载真实构建的 client bundle 并用 React DOM 点击驱动「关闭置顶功能」开关）。
+- 提交前必须通过 `pnpm typecheck` 与全部 Vitest 测试（源码与测试两套 tsconfig；当前 6 个测试文件 / 60 项：`test/host-service.test.ts` 在真实 Cordis 上下文验证 Host 服务，`test/client-apply.test.ts` 在 jsdom 加载真实构建的 client bundle 并用 React DOM 点击驱动「关闭置顶功能」开关，覆盖 Remote 未挂载错误态、英文 locale 回退、置顶失败/竞态/中途关闭与降级提示）。
 - `dist/` 由 `scripts/build-package.mjs` 生成（Host 由 `tsc` 编译，Client 由 esbuild 打包并包进 `window.__ModuleLoader__.load`），**不入库、不要手改或提交**。
 - 运行时依赖：`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-typert-protocol@0.4.0-rc.2`、`zod@4.6.6`（与当前 DSH 版本线匹配）；React 由 DSH 客户端提供，不得打进 bundle。不要随意升级这些版本；需要升级时先核对 DSH 运行时版本并完整回归。
 - 保持 TypeScript 严格检查与现有代码风格；与核心行为相关的改动（存储、校验、Remote、状态队列、排序、状态判断、文案或 UI 交互）必须补充或更新测试。
@@ -65,7 +66,7 @@ pnpm test:later      # 仅构建并测试本插件
 - [ ] 复核核心链路未被破坏：行内书签按钮与右键/`⋯` 菜单「标记为稍后 / 移出稍后」；成功与失败提示；侧栏「稍后」计数；行尾琥珀色书签；面板列表、搜索、排序（活跃 → 已归档 → 已失效，同组按最近活动倒序）；点击面板行打开会话且**标记保留**；面板 × 与菜单移出；空态、加载态、错误态；归档/失效行 `aria-disabled` 与点击说明；多窗口刷新。
 - [ ] 复核「关闭置顶功能」开关：默认关闭时原生置顶按钮与行为不变；开启后行内置顶按钮被隐藏（priority -1 影子覆盖）、已有置顶通过 `remote.workspace.unpinSession` 被取消、新的置顶会被监听器立即撤销并提示；关闭后原生置顶按钮恢复且不自动重新置顶；开关状态跨重启与多窗口一致；菜单项仍显示的限制已在 README / 升级清单中说明。
 - [ ] 新增能力必须具备失败、空结果、宿主不可用或存储写入失败时的回退/降级路径：Remote 不可用时面板显示错误且不提供无效重试；写入失败保持原状态并提示；存储损坏时拒绝激活并保留原数据。
-- [ ] 不新增遥测/网络请求；不写会话日志、不调用置顶/归档/未读接口、不保存会话正文或标题副本；本地存储字段变化必须如实写入文档与 CHANGELOG。
+- [ ] 不新增遥测/网络请求；不写会话日志、不调用归档/未读接口、不保存会话正文或标题副本；开关关闭时不调用置顶/取消置顶接口，开启时仅通过官方 `unpinSession` 取消置顶。本地存储字段变化必须如实写入文档与 CHANGELOG。
 - [ ] 重构不得悄悄改变行为；涉及 UI 交互、Remote/存储契约、可用性（键盘/读屏）或兼容边界的改动，要在 `UPGRADE-CHECKLIST.md` 增加对应回归项。
 
 ### 2. 版本、文档与文案
@@ -94,7 +95,7 @@ git diff --check
 - [ ] TypeScript 严格检查通过（源码 `tsconfig.json` 与测试 `tsconfig.test.json`）。
 - [ ] 全部 Vitest 测试通过；存储/校验、Host 服务、状态队列、视图模型、真实 Client bundle 渲染与打包契约、失败/回退路径均有覆盖。
 - [ ] 构建成功；确认 `dist/index.js`、`dist/typert.js`、`dist/store.js`、`dist/shared.js`、`dist/view.js`、`dist/later-client-store.js`、`dist/client.js` 由最终代码重新生成（不要手改或提交 `dist/`）。
-- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包名、版本号与 tarball 文件清单：只允许 `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`LICENSE`、`CHANGELOG.md`、`UPGRADE-CHECKLIST.md`（以及 npm 固定包含的 `package.json`）。
+- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包名、版本号与 tarball 文件清单：只允许 `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`LICENSE`、`CHANGELOG.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md`（以及 npm 固定包含的 `package.json`）。
 - [ ] 确认 tarball 不含 `src/`、`test/`、`.local/`、`node_modules/`、缓存、日志、凭据、`.tgz`、绝对路径或其他本地文件；发布 `files` 白名单有变化时特别复核。
 - [ ] 确认最终改动的检查结果对应当前 HEAD；检查构建、测试或打包过程中没有留下未跟踪缓存/临时文件（例如 `.pnpm-store/`、`.tgz`）；发布前 `git status --short` 应为空。
 
@@ -130,7 +131,7 @@ git diff --check
 以下为发布命令、staged publishing 细节与市场条目的操作补充；发布前仍须逐项完成上一节清单。
 
 - 版本号在 `packages/dsh-session-later/package.json` 修改，并同步更新 `packages/dsh-session-later/CHANGELOG.md`。
-- 发布前在包目录执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包内只包含 `dist/`、`cordis.patch.yml`、`locale/`、`icon.svg`、`README`、`LICENSE`、`CHANGELOG`、`UPGRADE-CHECKLIST`。
+- 发布前在包目录执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包内只包含 `dist/`、`cordis.patch.yml`、`locale/`、`icon.svg`、`README`、`LICENSE`、`CHANGELOG`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST`。
 - npm 使用 staged publishing 作为标准发布流程，需要 npm CLI `>= 11.15.0`（`npm stage publish`）。本机 npm 较旧时可从包目录通过 `npx npm@11.15.0 ...` 临时执行；不要从 workspace 根发布私有包。
 
   ```bash

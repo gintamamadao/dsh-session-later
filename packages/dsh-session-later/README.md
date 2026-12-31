@@ -1,6 +1,6 @@
 # dsh-session-later（稍后 / Later）
 
-DeepSeek Harness（DSH）的轻量“稍后”插件：把想以后再回的会话手动标记为「稍后」，在侧栏专属的「稍后」面板里集中找回。它与置顶、归档、未读三种原生状态互相独立，不占有限的置顶位，也不改动会话内容。
+DeepSeek Harness（DSH）的轻量“稍后”插件：把想以后再回的会话手动标记为「稍后」，在侧栏专属的「稍后」面板里集中找回。默认与置顶、归档、未读三种原生状态互相独立，不占有限的置顶位，也不改动会话内容；面板顶部另有一个可选的「关闭置顶功能」开关，只在你主动开启时通过官方接口取消原生置顶（见下文）。
 
 ## 安装与启用
 
@@ -47,7 +47,7 @@ dsh plugin --profile <profile> add dsh-session-later
 ### 语义
 
 - **手动清单，不是时间型 Snooze**：打开会话不会清除标记，不到点自动出现，也不发送提醒；只有手动移出才会消失。
-- **不改变置顶 / 归档 / 未读**：标记是插件自有状态，不会调用 DSH 的 `pinSession` / `archiveSession` / `sessionStatus`，也不会改写会话日志。
+- **不改变归档 / 未读；默认不改变置顶**：标记是插件自有状态，不会调用 DSH 的 `archiveSession` / `sessionStatus`，也不会改写会话日志。开关关闭时不会调用 `pinSession` / `unpinSession`；只有在你主动开启「关闭置顶功能」时，插件才会经官方 `remote.workspace.unpinSession` 取消置顶（并在开启期间撤销新的置顶），关闭开关不会自动恢复这些置顶。
 - **归档与失效**：已归档的会话仍留在列表并标注「已归档」，在侧栏恢复归档后可打开；已从 DSH 消失的会话显示「已失效」，可手动移出。
 - **多窗口**：同一桌面的多个窗口通过同源 `BroadcastChannel` 互相通知刷新（窗口重新获得焦点时也会刷新），每次状态仍以 Host 为准。
 
@@ -94,7 +94,7 @@ pnpm test:later      # 仅构建并测试本插件
 - `src/view.ts`：面板纯视图模型（状态、排序、搜索、相对时间）。
 - `src/shared.ts`：协议常量、状态类型与校验。
 
-变更记录见 [CHANGELOG.md](./CHANGELOG.md)，DSH/插件升级回归清单见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)，仓库维护与发布流程见 [AGENTS.md](../../AGENTS.md)。
+变更记录见 [CHANGELOG.md](./CHANGELOG.md)，架构、健壮性与 DSH 依赖/兼容策略见 [ARCHITECTURE.md](./ARCHITECTURE.md)，DSH/插件升级回归清单见 [UPGRADE-CHECKLIST.md](./UPGRADE-CHECKLIST.md)，仓库维护与发布流程见 [AGENTS.md](../../AGENTS.md)。
 
 ## License
 

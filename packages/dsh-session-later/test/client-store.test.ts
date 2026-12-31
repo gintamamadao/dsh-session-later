@@ -130,6 +130,12 @@ describe('LaterClientStore', () => {
     await store.refresh()
     expect(store.getSnapshot()).toMatchObject({ phase: 'ready', error: null, lastError: 'transient' })
     expect(store.getSnapshot().items).toHaveLength(1)
+
+    // A later successful refresh clears the stale error banner without a reload.
+    api.getStateImpl = async () => state('a')
+    await store.refresh()
+    expect(store.getSnapshot()).toMatchObject({ phase: 'ready', error: null, lastError: null })
+    expect(store.getSnapshot().items).toHaveLength(1)
   })
 
   it('rejects malformed host replies instead of corrupting the mirror', async () => {
@@ -142,11 +148,12 @@ describe('LaterClientStore', () => {
     expect(store.getSnapshot().error).toMatch(/版本不兼容|已损坏/)
   })
 
-  it('reports unavailable when no Remote is attached yet', async () => {
+  it('resolves false without side effects when no Remote is attached yet', async () => {
     const notify = vi.fn()
     const store = new LaterClientStore(notify)
     expect(await store.setLater('a', true)).toBe(false)
-    expect(notify).toHaveBeenCalledWith('稍后标记暂时不可用', false)
+    expect(await store.setPinDisabled(true)).toBe(false)
+    expect(notify).not.toHaveBeenCalled()
     await store.refresh()
     expect(store.getSnapshot().phase).toBe('loading')
     expect(await store.setLater('', true)).toBe(false)

@@ -103,7 +103,7 @@ export class LaterClientStore {
       items: previous.items,
       ...(previous.pinDisabled ? { pinDisabled: true } : {}),
     }, state)
-    if (!changed && previous.phase === 'ready' && previous.error === null && !clearLastError) return
+    if (!changed && previous.phase === 'ready' && previous.error === null && (!clearLastError || previous.lastError === null)) return
     this.publish({
       phase: 'ready',
       items: state.items,
@@ -125,7 +125,9 @@ export class LaterClientStore {
       const api = this.api
       if (api === null) return
       try {
-        this.accept(normalizeState(await api.getState()), false)
+        // A successful read proves the Host is reachable again, so any older
+        // read/write error banner is stale and must not linger.
+        this.accept(normalizeState(await api.getState()), true)
       } catch (error) {
         const message = errorMessage(error)
         if (this.snapshot.phase === 'ready') this.publish({ lastError: message })
@@ -137,10 +139,7 @@ export class LaterClientStore {
   /** Mark or unmark one Session. Resolves to whether the host accepted it. */
   setLater(sessionId: string, later: boolean): Promise<boolean> {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) return Promise.resolve(false)
-    if (this.api === null) {
-      this.notify('稍后标记暂时不可用', false)
-      return Promise.resolve(false)
-    }
+    if (this.api === null) return Promise.resolve(false)
     if (this.pendingCounts.has(sessionId)) return Promise.resolve(false)
     const api = this.api
     this.changePending(sessionId, 1)
@@ -169,10 +168,7 @@ export class LaterClientStore {
   /** Turn native pinning off or back on; persists through the Host. */
   setPinDisabled(disabled: boolean): Promise<boolean> {
     if (typeof disabled !== 'boolean') return Promise.resolve(false)
-    if (this.api === null) {
-      this.notify('稍后标记暂时不可用', false)
-      return Promise.resolve(false)
-    }
+    if (this.api === null) return Promise.resolve(false)
     if (this.snapshot.pinPending) return Promise.resolve(false)
     const api = this.api
     this.publish({ pinPending: true })

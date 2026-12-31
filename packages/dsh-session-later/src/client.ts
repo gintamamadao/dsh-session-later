@@ -83,6 +83,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     pinBlockedToast: '置顶已关闭，已自动取消置顶',
     pinUnpinFailed: '取消置顶失败',
     pinUnavailable: '置顶服务暂时不可用',
+    pinPolicyUnavailable: '置顶策略未能完全生效，请检查 DSH 版本兼容性',
     footerNote: '标记只保存在本机 DSH 数据目录，不写入对话内容和会话日志。',
     dismiss: '关闭',
     openLabel: '打开会话：{title}',
@@ -131,6 +132,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     pinBlockedToast: 'Pinning is off — the pin was undone automatically',
     pinUnpinFailed: 'Could not unpin the session',
     pinUnavailable: 'Pinning is temporarily unavailable',
+    pinPolicyUnavailable: 'The pinning policy did not fully apply; check DSH version compatibility',
     footerNote: 'Marks live only in this machine’s DSH data directory. Conversation content and session logs are not touched.',
     dismiss: 'Dismiss',
     openLabel: 'Open session: {title}',
@@ -143,6 +145,8 @@ const PANEL_CSS = `
 .dsl-page { max-width: 860px; margin: 0 auto; padding: 36px 32px 48px; box-sizing: border-box; }
 .dsl-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .dsl-title { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+.dsl-title:focus { outline: none; }
+.dsl-title:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 4px; border-radius: 4px; }
 .dsl-subtitle { margin: 8px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.6; }
 .dsl-count { flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; margin-top: 4px; border-radius: 999px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
 .dsl-toolbar { margin-top: 20px; display: flex; align-items: center; gap: 6px; }
@@ -404,6 +408,10 @@ function LaterPanel(props: any): React.ReactNode {
     body = h('div', { className: 'dsl-loading', role: 'status' },
       h('span', { className: 'dsl-spinner', 'aria-hidden': 'true' }),
       t('loading'))
+  } else if (snapshot.phase === 'error' && total === 0) {
+    // The error banner above already explains the state; never claim that the
+    // list is confirmed empty when the Host could not be read.
+    body = null
   } else if (total === 0) {
     body = h('div', { className: 'dsl-empty' },
       h('div', { className: 'dsl-empty-icon', 'aria-hidden': 'true' }, h(BookmarkGlyph, { size: 26 })),
@@ -469,7 +477,11 @@ function LaterPanel(props: any): React.ReactNode {
           disabled: pending || snapshot.phase !== 'ready',
           onClick: () => {
             void store.setLater(row.sessionId, false).then((ok: boolean) => {
-              if (ok) notify(t('unmarkedToast'), true)
+              if (!ok) return
+              notify(t('unmarkedToast'), true)
+              // The removed row owned the focus; return it to a stable place
+              // inside the panel instead of letting it fall to <body>.
+              try { document.getElementById('dsl-panel-title')?.focus() } catch { /* not in a DOM */ }
             })
           },
         }, h(RemoveGlyph, { size: 14 }))))
@@ -479,13 +491,14 @@ function LaterPanel(props: any): React.ReactNode {
   const pinSwitch = h('div', { className: 'dsl-pin-switch-row' },
     h('div', { className: 'dsl-pin-switch-text' },
       h('span', { className: 'dsl-pin-switch-title' }, t('pinToggleTitle')),
-      h('span', { className: 'dsl-pin-switch-hint' }, t('pinToggleHint'))),
+      h('span', { className: 'dsl-pin-switch-hint', id: 'dsl-pin-switch-hint' }, t('pinToggleHint'))),
     h('button', {
       type: 'button',
       role: 'switch',
       className: 'dsl-switch',
       'aria-checked': snapshot.pinDisabled ? 'true' : 'false',
       'aria-label': t('pinToggleAria'),
+      'aria-describedby': 'dsl-pin-switch-hint',
       title: t('pinToggleAria'),
       disabled: snapshot.pinPending || snapshot.phase !== 'ready',
       onClick: () => {
@@ -501,7 +514,7 @@ function LaterPanel(props: any): React.ReactNode {
       h('style', { dangerouslySetInnerHTML: { __html: PANEL_CSS } }),
       h('header', { className: 'dsl-header' },
         h('div', { style: { minWidth: 0 } },
-          h('h1', { className: 'dsl-title' }, t('panelTitle')),
+          h('h1', { className: 'dsl-title', id: 'dsl-panel-title', tabIndex: -1 }, t('panelTitle')),
           h('p', { className: 'dsl-subtitle' }, t('panelSubtitle'))),
         total > 0
           ? h('span', { className: 'dsl-count', title: fill(t('countUnit'), { count: total }) },
@@ -644,6 +657,7 @@ export const inject = ['slots', 'remote', 'locale', 'contextMenus', 'uiWorkspace
 
 export async function apply(ctx: any): Promise<void> {
   let disposed = false
+  let remoteAttached = false
   let namespaceFiber: any
   let remoteDisposer: (() => Promise<void> | void) | undefined
   let channel: any
@@ -683,10 +697,23 @@ export async function apply(ctx: any): Promise<void> {
     ctx.effect(() => disposeLocale as () => void)
   }
   const bound = ctx.locale.bind(localeNs)
+  // When the locale service cannot provide our dictionary (stale namespace on
+  // hot reload, or a registration failure), fall back to the Host's active
+  // language instead of always showing Chinese to English users.
+  const fallbackLang = (): Lang => {
+    try {
+      const snapshot = ctx.locale.getLocale?.() ?? ctx.locale.getSnapshot?.()
+      const active = typeof snapshot?.active === 'string' ? snapshot.active.toLowerCase() : ''
+      return active.startsWith('zh') ? 'zh' : 'en'
+    } catch {
+      return 'en'
+    }
+  }
   const tr: Translate = (key) => {
     const value = bound(key)
     if (typeof value === 'string' && value.length > 0 && value !== key) return value
-    return DICT.zh[key] ?? DICT.en[key]
+    const lang = fallbackLang()
+    return DICT[lang][key] ?? DICT.en[key] ?? DICT.zh[key]
   }
 
   const disposers: Array<() => void> = []
@@ -738,7 +765,9 @@ export async function apply(ctx: any): Promise<void> {
         const snapshot = store.getSnapshot()
         if (snapshot.phase === 'loading') await store.refresh()
         if (signal?.aborted) return []
-        if (store.getSnapshot().phase === 'error') {
+        // A missing Remote API stays `loading` forever (inject never satisfied)
+        // or becomes `error`; neither allows the menu action to run.
+        if (store.getSnapshot().phase !== 'ready') {
           return [{
             id: 'unavailable', label: tr('unavailable') || '', disabled: true,
             icon: { key: BOOKMARK_MENU_ICON_KEY },
@@ -751,6 +780,10 @@ export async function apply(ctx: any): Promise<void> {
           failureLabel: tr('operationFailed') || '',
           icon: { key: BOOKMARK_MENU_ICON_KEY },
           run: async () => {
+            if (store.getSnapshot().pending.has(sessionId)) {
+              notify(tr('saving') || '', false)
+              return
+            }
             const ok = await store.setLater(sessionId, !marked)
             if (ok) notify(tr(marked ? 'unmarkedToast' : 'markedToast') || '', true)
             // A failed write already reports itself through the store notifier;
@@ -775,23 +808,37 @@ export async function apply(ctx: any): Promise<void> {
       return ctx.remote?.workspace
     }
   }
-  const readPinnedSessionIds = (): string[] => {
+  /** null means the pinned list could not be read (unknown), never "empty". */
+  const readPinnedSessionIds = (): string[] | null => {
     try {
-      const ids = ctx.workspaces?.list?.getSnapshot?.()?.pinnedSessionIds
-      return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === 'string') : []
+      const snapshot = ctx.workspaces?.list?.getSnapshot?.()
+      if (snapshot === undefined || snapshot === null || !Array.isArray(snapshot.pinnedSessionIds)) return null
+      return snapshot.pinnedSessionIds.filter((id: unknown): id is string => typeof id === 'string')
     } catch {
-      return []
+      return null
     }
   }
 
   let pinBlockerDisposer: (() => void) | undefined
   let stopPinWatch: (() => void) | undefined
   let pinWasDisabled = false
-  let unpinBusy = false
+  let unpinRunning = false
+  let unpinAgain = false
+  let pendingBlockedAnnounce = false
+  let pinGeneration = 0
   let pinPolicyAlive = true
+  let pinPolicyWarned = false
+
+  const warnPinPolicy = (): void => {
+    if (pinPolicyWarned) return
+    pinPolicyWarned = true
+    notify(tr('pinPolicyUnavailable') || '', false)
+  }
+  const pinIsActive = (generation: number): boolean =>
+    pinPolicyAlive && !disposed && generation === pinGeneration && store.getSnapshot().pinDisabled === true
 
   // DSH ships the native pin action in the `pin` cell of the row-action list.
-  // Reusing that shipped id while the switch is on replaces the native button
+  // Reusing that shipped id while the switch is on shadows the native button
   // with an empty cell; disposing the registration restores the native entry.
   const installPinBlocker = (): void => {
     if (pinBlockerDisposer !== undefined) return
@@ -809,6 +856,7 @@ export async function apply(ctx: any): Promise<void> {
     } catch (error) {
       console.warn('[session-later] native pin action could not be hidden:', error)
       pinBlockerDisposer = undefined
+      warnPinPolicy()
     }
   }
   const removePinBlocker = (): void => {
@@ -821,41 +869,78 @@ export async function apply(ctx: any): Promise<void> {
 
   // DSH has no public API to unregister another plugin's menu contribution, so
   // the native "Pin session" menu row stays visible. Calling it still works
-  // for a moment; this watcher immediately undoes it while pinning is off.
-  const unpinAll = async (announceBlocked: boolean): Promise<void> => {
-    if (unpinBusy || !pinPolicyAlive) return
-    const pinned = readPinnedSessionIds()
-    if (pinned.length === 0) return
-    const remote = getWorkspaceRemote()
-    if (remote === null || remote === undefined || typeof remote.unpinSession !== 'function') {
-      notify(tr('pinUnavailable') || '', false)
+  // for a moment; this reconciler immediately undoes it while pinning is off.
+  //
+  // Robustness rules:
+  //  - every await is followed by a generation/disabled check, so turning the
+  //    switch off (or disposing the plugin) stops all *subsequent* Remote calls;
+  //  - events that arrive while a pass is running set a dirty flag and are
+  //    reconciled in another bounded pass instead of being dropped;
+  //  - a pass that makes no state progress (same pinned ids remain: failure or
+  //    a lagging snapshot) stops instead of hot-looping.
+  const reconcilePins = async (announceBlocked: boolean): Promise<void> => {
+    if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) return
+    if (unpinRunning) {
+      unpinAgain = true
+      if (announceBlocked) pendingBlockedAnnounce = true
       return
     }
-    unpinBusy = true
-    let removed = 0
-    let lastError: unknown
+    unpinRunning = true
+    let announce = announceBlocked
     try {
-      for (const sessionId of pinned) {
-        try {
-          const result = await remote.unpinSession({ sessionId })
-          if (result !== null && typeof result === 'object' && (result as any).ok === true) removed += 1
-          else lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
-        } catch (error) {
-          lastError = error
+      let attempts = 0
+      let lastKey = ''
+      while (attempts < 5) {
+        if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) break
+        const generation = pinGeneration
+        const pinned = readPinnedSessionIds()
+        if (pinned === null) { notify(tr('pinUnavailable') || '', false); break }
+        if (pinned.length === 0) break
+        const key = [...pinned].sort().join('\n')
+        if (key === lastKey) break
+        lastKey = key
+        attempts += 1
+        if (pendingBlockedAnnounce) { announce = true; pendingBlockedAnnounce = false }
+        const remote = getWorkspaceRemote()
+        if (remote === null || remote === undefined || typeof remote.unpinSession !== 'function') {
+          notify(tr('pinUnavailable') || '', false)
+          break
         }
+        let removed = 0
+        let lastError: unknown
+        for (const sessionId of pinned) {
+          if (!pinIsActive(generation)) break
+          try {
+            const result = await remote.unpinSession({ sessionId })
+            if (result !== null && typeof result === 'object' && (result as any).ok === true) removed += 1
+            else lastError = (result as any)?.error ?? new Error(tr('pinUnpinFailed') || '')
+          } catch (error) {
+            lastError = error
+          }
+          if (!pinIsActive(generation)) break
+        }
+        if (removed > 0 && announce) {
+          notify(tr('pinBlockedToast') || '', true)
+          announce = false
+        }
+        if (lastError !== undefined) notify(`${tr('pinUnpinFailed') || ''}: ${errorMessage(lastError)}`, false)
+        if (!pinIsActive(generation)) break
+        const remaining = readPinnedSessionIds()
+        if (remaining === null) { notify(tr('pinUnavailable') || '', false); break }
+        if (remaining.length === 0) break
+        if (unpinAgain) continue
+        const remainingKey = [...remaining].sort().join('\n')
+        if (remainingKey === key) break
       }
     } finally {
-      unpinBusy = false
-    }
-    if (!pinPolicyAlive) return
-    if (removed > 0 && announceBlocked) notify(tr('pinBlockedToast') || '', true)
-    if (lastError !== undefined) notify(`${tr('pinUnpinFailed') || ''}: ${errorMessage(lastError)}`, false)
-    // A pin may have landed while the loop was running: handle it once more.
-    if (removed > 0 && store.getSnapshot().pinDisabled) {
-      const remaining = readPinnedSessionIds()
-      if (remaining.length > 0) {
+      unpinRunning = false
+      const rerun = unpinAgain
+      const rerunBlocked = pendingBlockedAnnounce
+      unpinAgain = false
+      pendingBlockedAnnounce = false
+      if (rerun && pinPolicyAlive && !disposed && store.getSnapshot().pinDisabled === true) {
         setTimeout(() => {
-          if (pinPolicyAlive && store.getSnapshot().pinDisabled && !unpinBusy) void unpinAll(true)
+          if (pinPolicyAlive && !disposed && store.getSnapshot().pinDisabled === true) void reconcilePins(rerunBlocked)
         }, 0)
       }
     }
@@ -865,6 +950,8 @@ export async function apply(ctx: any): Promise<void> {
     if (disposed) return
     const disabled = store.getSnapshot().pinDisabled === true
     if (!disabled) {
+      // Invalidate any in-flight unpin pass before restoring the native UI.
+      pinGeneration += 1
       removePinBlocker()
       const stop = stopPinWatch
       stopPinWatch = undefined
@@ -878,17 +965,23 @@ export async function apply(ctx: any): Promise<void> {
         const source = ctx.workspaces?.list
         if (source !== undefined && typeof source.subscribe === 'function') {
           stopPinWatch = source.subscribe(() => {
-            if (!pinPolicyAlive || !store.getSnapshot().pinDisabled || unpinBusy) return
-            if (readPinnedSessionIds().length > 0) void unpinAll(true)
+            if (!pinPolicyAlive || disposed || store.getSnapshot().pinDisabled !== true) return
+            const pinned = readPinnedSessionIds()
+            if (pinned === null) { warnPinPolicy(); return }
+            if (pinned.length > 0) void reconcilePins(true)
           })
+        } else {
+          warnPinPolicy()
         }
       } catch (error) {
         console.warn('[session-later] pin watcher unavailable:', error)
+        warnPinPolicy()
       }
     }
     if (!pinWasDisabled) {
       pinWasDisabled = true
-      void unpinAll(false)
+      pinGeneration += 1
+      void reconcilePins(false)
     }
   }
 
@@ -913,6 +1006,7 @@ export async function apply(ctx: any): Promise<void> {
 
   ctx.effect(() => async () => {
     disposed = true
+    pinGeneration += 1
     pinPolicyAlive = false
     removePinBlocker()
     const stopPin = stopPinWatch
@@ -943,10 +1037,18 @@ export async function apply(ctx: any): Promise<void> {
       apply(remoteCtx: any) {
         const host = remoteCtx.get(`remote.${REMOTE_NAMESPACE}`)
         store.attach(remoteApi(host))
+        remoteAttached = true
         return store.refresh()
       },
     })
     await namespaceFiber.await()
+    if (!disposed && !remoteAttached) {
+      // Cordis settles fiber.await() even when an inject never becomes
+      // available; surface that as an explicit error instead of an endless
+      // loading state. If the service appears later, apply() still runs and
+      // the successful refresh clears this error.
+      store.fail(new Error(tr('unavailable') || 'Later marks are temporarily unavailable'))
+    }
   } catch (error) {
     if (!disposed) {
       console.warn('[session-later] host Remote unavailable:', error)

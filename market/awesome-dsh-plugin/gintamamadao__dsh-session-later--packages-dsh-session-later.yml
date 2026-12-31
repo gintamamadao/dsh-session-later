@@ -2,5 +2,5 @@ url: https://github.com/gintamamadao/dsh-session-later/tree/main/packages/dsh-se
 name: gintamamadao/dsh-session-later#dsh-session-later
 category: session
 description:
-  en: 'Mark DSH sessions as Later from the sidebar row or session menu and find them again in a dedicated sidebar panel: a manual list independent of pinning, with count badge, search, activity/status labels and one-click removal.'
-  zh: '在侧栏会话行或会话菜单里把会话标记为「稍后」，再从专属侧栏面板集中找回：独立于置顶的手动清单，带数量角标、搜索、最近活动与状态标识，以及一键移出。'
+  en: 'Mark DSH sessions as Later from the sidebar row or session menu and find them again in a dedicated sidebar panel: a manual list independent of native pinning, with count badge, search, activity/status labels and one-click removal. An optional panel switch turns off native pinning and unpins existing pinned sessions.'
+  zh: '在侧栏会话行或会话菜单里把会话标记为「稍后」，再从专属侧栏面板集中找回：默认独立于原生置顶的手动清单，带数量角标、搜索、最近活动与状态标识，以及一键移出。面板还提供可选的「关闭置顶功能」开关，开启后隐藏行内置顶按钮并取消已有置顶。'

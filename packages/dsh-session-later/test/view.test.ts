@@ -45,6 +45,7 @@ describe('buildRows', () => {
   it('does not call a session missing before the session list has loaded', () => {
     expect(buildRows(items, { phase: 'pending', byId: {} }, workspaces, undefined).every((row) => !row.missing)).toBe(true)
     expect(buildRows(items, { phase: 'loading', byId: {} }, workspaces, undefined).every((row) => !row.missing)).toBe(true)
+    expect(buildRows(items, { phase: 'error', byId: {} }, workspaces, undefined).every((row) => !row.missing)).toBe(true)
     expect(buildRows(items, undefined, workspaces, undefined).every((row) => !row.missing)).toBe(true)
   })
 

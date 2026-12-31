@@ -6,6 +6,16 @@
 - 开关状态以 `pinDisabled: true` 持久化在同一个 `session_later` 状态中，新增 Remote `sessionLater/setPinDisabled`，同一 Host 的多个窗口会同步；状态读取兼容没有该字段的旧数据。
 - 开启期间若仍通过会话菜单的原生「置顶会话」置顶，客户端会监听 `pinnedSessionIds` 变化并立即取消置顶且提示。由于 DSH 没有公开 API 移除其它插件的菜单项，该菜单项在关闭期间仍会显示（已知限制，已写入 README 与升级清单）。
 - 新增存储校验、Host 服务、客户端状态与真实 bundle 交互（React DOM 开关点击）测试；更新 AGENTS.md、UPGRADE-CHECKLIST.md、README 与双语元数据。
+- 审计加固：
+  - 置顶撤销改为带代数（`pinGeneration`）与脏标记（`unpinAgain`）的协调器：途中有新置顶不丢事件；关闭开关/卸载后不再发后续 `unpinSession`；同一轮列表无进展或达到 5 轮上限即停止，失败只提示一次、不热循环；失败后重新开关可重试。
+  - 置顶占位器注册失败、`workspaces.list` 监听不可用、`pinnedSessionIds` 不可读时给出明确提示并降级，不再静默。
+  - Host Remote 永不挂载时显示明确的「稍后标记暂时不可用」错误态（不再永久 loading），菜单项禁用；之后服务出现会自动恢复。
+  - 一次成功的后台刷新会清除旧的错误横幅；`error` 且列表为空时不再显示「还没有稍后的会话」空态或加载文案。
+  - 会话列表仅在 `phase === 'ready'` 时才判定「已失效」，未来出现 `loading`/`error` 等阶段时按未知处理。
+  - locale 回退语言按 DSH 当前 `active` 语言选择（英文用户不再看到硬编码中文）；并修正热重载回退相关文案。
+  - 可访问性：开关说明通过 `aria-describedby` 关联；面板标题可接收焦点，移除一行后焦点回到标题；菜单在更新在途（`pending`）时给出「正在更新…」反馈而不是静默。
+  - 新增 `ARCHITECTURE.md`：设计不变量、失败模式、DSH 依赖契约、版本/兼容策略与升级 playbook；同步修正 README/AGENTS/UPGRADE-CHECKLIST 中「不改变置顶」的绝对表述（默认不改变；仅在用户主动开启「关闭置顶功能」时经官方 `unpinSession` 取消置顶）。
+  - 测试增至 6 个文件 / 60 项（新增 Remote 永久未挂载、英文回退、置顶失败重试、撤销途中有新置顶、撤销中途关闭、占位器/置顶列表降级等用例）。
 
 ## 0.1.1 — 2026-12-31
 

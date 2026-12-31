@@ -5,6 +5,7 @@ DeepSeek Harness（DSH）插件 **稍后 / Later**（`dsh-session-later`）的�
 - npm 包名：`dsh-session-later`
 - 插件目录：[`packages/dsh-session-later`](packages/dsh-session-later/README.md)
 - 详细说明：[`packages/dsh-session-later/README.md`](packages/dsh-session-later/README.md)
+- 架构与 DSH 兼容性指南：[`packages/dsh-session-later/ARCHITECTURE.md`](packages/dsh-session-later/ARCHITECTURE.md)
 - 升级回归清单：[`packages/dsh-session-later/UPGRADE-CHECKLIST.md`](packages/dsh-session-later/UPGRADE-CHECKLIST.md)
 - 变更记录：[`packages/dsh-session-later/CHANGELOG.md`](packages/dsh-session-later/CHANGELOG.md)
 - 维护与发布约定：[`AGENTS.md`](AGENTS.md)
@@ -29,6 +30,7 @@ dsh-session-later/
         ├── test/         # Vitest：存储、Host Cordis、视图、状态、jsdom bundle、打包契约
         ├── locale/       # 插件标题/描述（zh、en）
         ├── UPGRADE-CHECKLIST.md
+        ├── ARCHITECTURE.md  # 设计不变量、失败模式、DSH 依赖与升级策略
         ├── README.md
         └── CHANGELOG.md
 ```

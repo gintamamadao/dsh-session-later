@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-later",
   "version": "0.2.0",
-  "description": "Mark sessions as Later and collect them in a dedicated sidebar panel, independent of pinning.",
+  "description": "Mark sessions as Later and collect them in a dedicated sidebar panel, with an optional switch to turn off native pinning.",
   "type": "module",
   "license": "MIT",
   "icon": "./icon.svg",
@@ -33,6 +33,7 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
+    "ARCHITECTURE.md",
     "UPGRADE-CHECKLIST.md"
   ],
   "engines": {

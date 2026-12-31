@@ -28,7 +28,7 @@ async function loadBundle() {
   return { exports, required, factoryId: captured.id }
 }
 
-function createHarness(initialItems: Array<{ sessionId: string; markedAt: number }>, options: { archived?: string[]; pinned?: string[]; pinDisabled?: boolean } = {}) {
+function createHarness(initialItems: Array<{ sessionId: string; markedAt: number }>, options: { archived?: string[]; pinned?: string[]; pinDisabled?: boolean; neverAttachRemote?: boolean; pinBlockerFails?: boolean; workspaceUnreadable?: boolean } = {}) {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   let hostState: any = { version: 1, items: initialItems, ...(options.pinDisabled ? { pinDisabled: true } : {}) }
   const calls: string[] = []
@@ -61,6 +61,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
   const localeDicts = new Map<string, any>()
   let boundNs: string | null = null
   let language: 'zh' | 'en' = 'zh'
+  const pinBlockerFails = options.pinBlockerFails === true
   let mounted: any = null
   const ctx: any = {
     effect(fn: () => any) {
@@ -79,6 +80,8 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
         boundNs = ns
         return (key: string) => localeDicts.get(ns)?.[language]?.[key] ?? ''
       },
+      getLocale() { return { active: language === 'zh' ? 'zh-CN' : 'en', locales: ['zh-CN', 'en'], revision: 0 } },
+      getSnapshot() { return this.getLocale() },
     },
     slots: {
       inject(_name: string, callback: () => any) {
@@ -87,6 +90,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
         return result
       },
       register(options: any, render: (owner: any) => React.ReactElement) {
+        if (pinBlockerFails && options.id === 'pin' && options.priority === -1) throw new Error('slot registration rejected')
         const key = `${options.name}|${options.id ?? options.key}`
         const previous = slots.get(key)
         slots.set(key, { options, render })
@@ -110,7 +114,7 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
       let disposed = false
       return {
         async await() {
-          if (!disposed) await fiber.apply({ get: (name: string) => ctx.get(name) })
+          if (!disposed && !options.neverAttachRemote) await fiber.apply({ get: (name: string) => ctx.get(name) })
         },
         async dispose() { disposed = true },
       }
@@ -136,9 +140,14 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
   const workspaceListeners = new Set<() => void>()
   const publishWorkspaces = () => { for (const listener of [...workspaceListeners]) listener() }
   const unpinCalls: string[] = []
+  let unpinShouldFail = false
+  let unpinGate: Promise<void> | null = null
   const workspaceRemote = {
     async unpinSession({ sessionId }: { sessionId: string }) {
       unpinCalls.push(sessionId)
+      const gate = unpinGate
+      if (gate !== null) await gate
+      if (unpinShouldFail) return { ok: false, error: { message: 'unpin denied' } }
       workspacesState = {
         ...workspacesState,
         pinnedSessionIds: workspacesState.pinnedSessionIds.filter((id: string) => id !== sessionId),
@@ -161,7 +170,10 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
   ctx.remote.workspace = workspaceRemote
   ctx.workspaces = {
     list: {
-      getSnapshot: () => workspacesState,
+      getSnapshot: () => {
+        if (options.workspaceUnreadable) return { items: [] }
+        return workspacesState
+      },
       subscribe: (listener: () => void) => {
         workspaceListeners.add(listener)
         return () => { workspaceListeners.delete(listener) }
@@ -179,6 +191,8 @@ function createHarness(initialItems: Array<{ sessionId: string; markedAt: number
     },
     get workspacesState() { return workspacesState },
     get unpinCalls() { return unpinCalls },
+    setUnpinShouldFail(value: boolean) { unpinShouldFail = value },
+    setUnpinGate(gate: Promise<void> | null) { unpinGate = gate },
     get hostState() { return hostState },
     get mounted() { return mounted }, get localeDict() { return boundNs === null ? null : localeDicts.get(boundNs) }, setLanguage(next: 'zh' | 'en') { language = next },
     async disposeAll() { for (const dispose of disposers.splice(0).reverse()) await dispose() },
@@ -220,6 +234,8 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(emptyHtml).toContain('role="switch"')
     expect(emptyHtml).toContain('aria-checked="false"')
     expect(emptyHtml).toContain('关闭置顶功能')
+    expect(emptyHtml).toContain('aria-describedby="dsl-pin-switch-hint"')
+    expect(emptyHtml).toContain('id="dsl-pin-switch-hint"')
     expect(emptyHtml).toContain('在侧栏会话行悬停点击书签')
 
     // Row action is ready and reports the unmarked state.
@@ -291,6 +307,9 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(html).toContain('稍后的标记暂时不可用')
     expect(html).toContain('host offline')
     expect(html).toContain('重试')
+    // An unreadable Host must not be presented as a confirmed empty list.
+    expect(html).not.toContain('还没有稍后的会话')
+    expect(html).not.toContain('正在读取稍后的会话')
     const rowHtml = renderToStaticMarkup(harness.slots.get('sidebar.workspaces.session.row.action|session-later')!.render({
       ...harness.standardProps, sessionId: 's1', displayTitle: '整理发布清单',
     }))
@@ -374,6 +393,191 @@ describe('built Client bundle against a DSH-shaped context', () => {
     await act(async () => { root.unmount() })
     container.remove()
     await harness.disposeAll()
+  })
+
+  it('reports an explicit error, not endless loading, when the Host Remote never attaches', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { neverAttachRemote: true })
+    await expect(exports.apply(harness.ctx)).resolves.toBeUndefined()
+    const html = renderToStaticMarkup(harness.slots.get('main|session-later')!.render({ ...harness.standardProps }))
+    expect(html).toContain('稍后的标记暂时不可用')
+    // Without an attached Remote a retry cannot do anything, so none is offered.
+    expect(html).not.toContain('重试')
+    expect(html).not.toContain('正在读取稍后的会话')
+    expect(html).not.toContain('还没有稍后的会话')
+    const rowHtml = renderToStaticMarkup(harness.slots.get('sidebar.workspaces.session.row.action|session-later')!.render({
+      ...harness.standardProps, sessionId: 's1', displayTitle: '整理发布清单',
+    }))
+    expect(rowHtml).toContain('disabled')
+    // The menu must not offer a clickable action that would silently do nothing.
+    const toggle = harness.menus.get('session-later.toggle')
+    const actions = await toggle.resolve({ sessionId: 's1' }, new AbortController().signal)
+    expect(actions).toHaveLength(1)
+    expect(actions[0].disabled).toBe(true)
+    expect(actions[0].label).toBe('稍后标记暂时不可用')
+    // Once the Host service appears the store recovers through the normal path.
+    expect(harness.calls).toEqual([])
+    await harness.disposeAll()
+  })
+
+  it('falls back to English when the locale dictionary is stale and the active language is not Chinese', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([])
+    harness.setLanguage('en')
+    harness.ctx.locale.register('sessionLater', { zh: {}, en: {} })
+    await expect(exports.apply(harness.ctx)).resolves.toBeUndefined()
+    expect(harness.slots.get('sidebar.panellist|session-later')!.options.label()).toBe('Later')
+    const html = renderToStaticMarkup(harness.slots.get('main|session-later')!.render({ ...harness.standardProps }))
+    expect(html).toMatch(/<h1[^>]*id="dsl-panel-title"[^>]*>Later<\/h1>/)
+    expect(html).toContain('Turn off pinning')
+    expect(html).not.toContain('关闭置顶功能')
+    await harness.disposeAll()
+  })
+
+  it('reports a failed unpin once, keeps the switch on, and retries after re-enabling', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { pinned: ['pinned-a'] })
+    harness.setUnpinShouldFail(true)
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    const click = async () => {
+      await act(async () => {
+        (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+    }
+    await click()
+    expect(harness.hostState.pinDisabled).toBe(true)
+    expect(harness.workspacesState.pinnedSessionIds).toEqual(['pinned-a'])
+    expect(harness.unpinCalls).toEqual(['pinned-a'])
+    expect(harness.notifications).toContainEqual(['取消置顶失败: unpin denied', false])
+    // No hot loop: a pass that makes no progress stops and waits for a new event.
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect(harness.unpinCalls).toEqual(['pinned-a'])
+
+    harness.setUnpinShouldFail(false)
+    await click() // off
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
+    await click() // on again
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    expect(harness.unpinCalls).toEqual(['pinned-a', 'pinned-a'])
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('reconciles pins added while an unpin pass is running instead of dropping the event', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { pinned: ['pinned-a'] })
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    const gate = (() => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r }); return { promise, resolve } })()
+    harness.setUnpinGate(gate.promise)
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(harness.unpinCalls).toEqual(['pinned-a'])
+    // A new pin arrives mid-pass (or the snapshot changes under us).
+    await act(async () => {
+      harness.pinSession('pinned-b')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    harness.setUnpinGate(null)
+    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 80)) })
+    expect(harness.unpinCalls).toEqual(['pinned-a', 'pinned-b'])
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    expect(harness.notifications).toContainEqual(['置顶已关闭，已自动取消置顶', true])
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('stops further unpin calls when the switch is turned off mid-pass, and can be re-enabled', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { pinned: ['pinned-a'] })
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    const gate = (() => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r }); return { promise, resolve } })()
+    harness.setUnpinGate(gate.promise)
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(harness.unpinCalls).toEqual(['pinned-a'])
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click() // off while RPC in flight
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    expect(harness.hostState.pinDisabled).toBeUndefined()
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
+    harness.setUnpinGate(null)
+    await act(async () => { gate.resolve(); await new Promise((resolve) => setTimeout(resolve, 60)) })
+    // The already-issued RPC may still complete, but no follow-up unpin is sent.
+    await act(async () => {
+      harness.pinSession('pinned-b')
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+    expect(harness.unpinCalls).toEqual(['pinned-a'])
+    expect(harness.workspacesState.pinnedSessionIds).toContain('pinned-b')
+
+    // Second cycle: the blocker can be installed again and removed again.
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    expect(harness.hostState.pinDisabled).toBe(true)
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).toBeNull()
+    expect(harness.workspacesState.pinnedSessionIds).toEqual([])
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    })
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+  })
+
+  it('degrades gracefully when the pin blocker cannot be registered or the pinned list is unreadable', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([], { pinned: ['pinned-a'], pinBlockerFails: true })
+    await expect(exports.apply(harness.ctx)).resolves.toBeUndefined()
+    // Enabling the switch warns once even though the native pin cell stays visible.
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+    await act(async () => {
+      (container.querySelector('button[role="switch"]') as HTMLButtonElement).click()
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    expect(harness.hostState.pinDisabled).toBe(true)
+    expect(harness.notifications).toContainEqual(['置顶策略未能完全生效，请检查 DSH 版本兼容性', false])
+    // The blocker failed, so the native pin cell was never shadowed.
+    expect(harness.slots.get('sidebar.workspaces.session.row.action|pin')!.render({})).not.toBeNull()
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
+
+    const unreadable = createHarness([], { pinDisabled: true, workspaceUnreadable: true })
+    await expect(exports.apply(unreadable.ctx)).resolves.toBeUndefined()
+    expect(unreadable.unpinCalls).toEqual([])
+    expect(unreadable.notifications).toContainEqual(['置顶服务暂时不可用', false])
+    await unreadable.disposeAll()
   })
 
   it('still activates when a stale locale namespace rejects the dictionary registration', async () => {

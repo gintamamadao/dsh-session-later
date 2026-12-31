@@ -93,11 +93,11 @@ export function buildRows(
   const sessionSnapshot: SessionsSnapshot = isRecord(sessions) ? sessions : {}
   const workspaceSnapshot: WorkspacesSnapshot = isRecord(workspaces) ? workspaces : {}
   const byId: Record<string, SessionSummary> = isRecord(sessionSnapshot.byId) ? sessionSnapshot.byId : {}
-  // DSH session lists are pending until their first baseline arrives. Only a
-  // loaded snapshot can prove that a marked Session no longer exists.
-  const sessionsLoaded = isRecord(sessions)
-    && sessionSnapshot.phase !== 'pending'
-    && sessionSnapshot.phase !== 'loading'
+  // DSH session lists are `pending` until their first baseline arrives (the
+  // current client only ever reports pending → ready). Only an explicit ready
+  // snapshot can prove that a marked Session no longer exists; a future error
+  // or loading phase must degrade to "unknown", never to "unavailable".
+  const sessionsLoaded = isRecord(sessions) && sessionSnapshot.phase === 'ready'
   const itemsList: WorkspaceItem[] = Array.isArray(workspaceSnapshot.items) ? workspaceSnapshot.items : []
   const archivedIds = new Set(
     (Array.isArray(workspaceSnapshot.archivedSessionIds) ? workspaceSnapshot.archivedSessionIds : [])
