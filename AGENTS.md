@@ -137,4 +137,4 @@ git diff --check
   本机 npm `< 11.15.0` 时用 `npx npm@11.15.0`；`stage publish` 不需 OTP，`stage approve`（或网页批准）后才公开；不要把直接 `npm publish` 作为标准流程。
 - [ ] 核对暂存输出的包名、版本、大小、文件数与本地 pack 一致；批准前只称「已暂存」。
 - [ ] 批准后 `npm view dsh-session-later version dist-tags` 确认 `latest`；在隔离 profile 安装目标版本并按 `UPGRADE-CHECKLIST.md` 回归。
-- [ ] 市场条目：`market/awesome-dsh-plugin/gintamamadao__dsh-session-later--packages-dsh-session-later.yml`（仓库已公开，npm `0.4.1` 已发布）；提交收录前确认 npm `latest` 为当前版本，步骤见 `.local/PUBLISHING.md`。
+- [ ] 市场条目：`market/awesome-dsh-plugin/gintamamadao__dsh-session-later--packages-dsh-session-later.yml`（仓库已公开，npm `latest` 已发布当前版本）；提交收录前确认 npm `latest` 为当前版本，步骤见 `.local/PUBLISHING.md`。
