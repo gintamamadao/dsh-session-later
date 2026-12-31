@@ -1,0 +1,57 @@
+import { Service } from '@deepseek-ai/cordis'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { SessionLaterStore } from './store.js'
+import { REMOTE_NAMESPACE, type LaterState } from './shared.js'
+
+/**
+ * Host half of the Later plugin.
+ *
+ * `ctx.storage.backend.get('json')` is the JSON backend mounted by DSH's
+ * `storage-json` row; the unit is private to this plugin (see store.ts).
+ */
+export class SessionLaterService extends TypertRemoteService {
+  static inject = ['storage', 'storage.backend.json', 'typert']
+
+  private readonly store: SessionLaterStore
+
+  constructor(ctx: any) {
+    super(ctx, REMOTE_NAMESPACE)
+    this.store = new SessionLaterStore(ctx.storage.backend.get('json'))
+    ctx.effect(() => () => this.store.close(), 'session-later.store.close')
+  }
+
+  async [Service.init](): Promise<void> {
+    await this.store.open()
+  }
+
+  getState(): LaterState {
+    return this.store.snapshot()
+  }
+
+  setLater(sessionId: string, later: boolean): Promise<LaterState> {
+    return this.store.setLater(sessionId, later)
+  }
+}
+
+// Stage-3 decorators register instance initializers. Apply them to a lightweight
+// object with the Service prototype so the prototype carries the same markers as
+// a decorated class, without constructing a second Service or replacing its constructor.
+const remoteInitializers: Array<(this: unknown) => void> = []
+for (const [name, method] of [
+  ['getState', SessionLaterService.prototype.getState],
+  ['setLater', SessionLaterService.prototype.setLater],
+] as const) {
+  ;(Remote as any)(name)(method, {
+    kind: 'method',
+    name,
+    static: false,
+    private: false,
+    addInitializer(initializer: (this: unknown) => void) { remoteInitializers.push(initializer) },
+  })
+}
+const remoteMarkerTarget = Object.create(SessionLaterService.prototype)
+for (const initializer of remoteInitializers) initializer.call(remoteMarkerTarget)
+
+export function apply(ctx: any): void {
+  ctx.plugin(SessionLaterService)
+}

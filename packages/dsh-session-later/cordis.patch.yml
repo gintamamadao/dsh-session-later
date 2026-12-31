@@ -1,0 +1,4 @@
+# dsh-session-later: persistent "Later" marks and a dedicated sidebar panel.
+- insert:
+    - id: dsh-session-later
+      name: 'dsh-session-later'
