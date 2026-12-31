@@ -524,7 +524,9 @@ export function LaterPanel(props: any): React.ReactNode {
               ? fill(t('summaryConfirmHint'), { count: SUMMARY_MESSAGE_COUNT })
               : fill(t('summaryHint'), { count: SUMMARY_MESSAGE_COUNT }),
             'aria-label': fill(t('removeLabel'), {
-              action: t(row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary'), title,
+              action: t(confirmSummaryId === row.sessionId && !summaryAccepted
+                ? 'confirmSummary'
+                : row.summary.length > 0 ? 'regenerateSummary' : 'generateSummary'), title,
             }),
             disabled: summarizing || pending || row.missing || snapshot.phase !== 'ready',
             onClick: (event: React.MouseEvent) => {
@@ -573,6 +575,7 @@ export function LaterPanel(props: any): React.ReactNode {
               event.preventDefault()
               event.stopPropagation()
               if (editing) { closeTagEditor(row.sessionId); return }
+              closeSummaryEditor()
               setEditingSessionId(row.sessionId)
               setTagDraft('')
               setTagError(null)

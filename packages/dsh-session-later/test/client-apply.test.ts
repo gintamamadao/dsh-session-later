@@ -1245,6 +1245,10 @@ describe('built Client bundle against a DSH-shaped context', () => {
     expect(container.querySelector('.dsl-row-summary')!.textContent).toBe('这是一段生成的简介')
     expect(container.querySelector<HTMLButtonElement>('.dsl-summary-btn')!.textContent).toBe('重新生成简介')
     expect(harness.notifications).toContainEqual(['已生成简介', true])
+    // After the first confirmation, regenerating on the same page does not ask again.
+    await clickElement(container.querySelector<HTMLButtonElement>('.dsl-summary-btn')!)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(harness.calls.filter((call) => call === 'summarize:s1')).toHaveLength(2)
 
     await act(async () => { root.unmount() })
     container.remove()
@@ -1578,6 +1582,32 @@ describe('built Client bundle against a DSH-shaped context', () => {
       expect(descriptor.parameters.map((p: any) => p.wire ?? p.name))
         .toEqual(invocation.parameters.map((p: any) => p.wire ?? p.name))
     }
+  })
+
+  it('rejects an oversized import file before reading it', async () => {
+    const { exports } = await loadBundle()
+    const harness = createHarness([])
+    await exports.apply(harness.ctx)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const panel = harness.slots.get('main|session-later')!
+    await act(async () => { root.render(panel.render({ ...harness.standardProps })) })
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+    const big = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'big.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { value: [big], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(harness.notifications).toContainEqual(['文件超过 5 MB，无法导入', false])
+    expect(container.textContent).not.toContain('将导入')
+    expect(harness.calls).toEqual(['getState'])
+
+    await act(async () => { root.unmount() })
+    container.remove()
+    await harness.disposeAll()
   })
 
 })

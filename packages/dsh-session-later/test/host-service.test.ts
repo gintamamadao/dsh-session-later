@@ -6,7 +6,7 @@ import { HOST_API_VERSION } from '../src/shared.js'
 const V = HOST_API_VERSION
 
 /** A real Cordis root context with an in-memory stand-in for DSH's JSON KV backend. */
-function createHost(initial: unknown = null, extraServices: Record<string, unknown> = {}) {
+function createHost(initial: unknown = null, extraServices: Record<string, unknown> = {}, options: { failBackupWrite?: boolean } = {}) {
   let saved: unknown = initial
   const backups = new Map<string, unknown>()
   let openCount = 0
@@ -30,6 +30,7 @@ function createHost(initial: unknown = null, extraServices: Record<string, unkno
           },
           async setGlobal(value: unknown) {
             if (main && failNextWrite) { failNextWrite = false; throw new Error('disk full') }
+            if (!main && options.failBackupWrite === true) throw new Error('backup disk full')
             if (main) saved = structuredClone(value)
             else backups.set(descriptor.name, structuredClone(value))
           },
@@ -309,4 +310,61 @@ describe('Host service in a real Cordis context', () => {
     await fiber.dispose()
     await settle()
   })
+
+  it('refuses to activate when the recovery backup cannot be written, keeping the original intact', async () => {
+    const corrupt = {
+      version: 1,
+      items: [
+        { sessionId: 'good', markedAt: 10 },
+        { sessionId: 'bad', markedAt: -1 },
+      ],
+    }
+    const host = createHost(corrupt, {}, { failBackupWrite: true })
+    host.ctx.plugin({ name: 'host-test-backup-fail', apply })
+    await settle()
+    expect(host.ctx.get('sessionLater')).toBeUndefined()
+    expect(host.read()).toEqual(corrupt)
+    expect(host.backups.size).toBe(0)
+  })
+
+  it('falls back to live deriveMessages when sessionQuery is unavailable', async () => {
+    const captured: any[] = []
+    const llm = {
+      async prepareCall(config: any) {
+        return {
+          config,
+          async *stream(options: any) {
+            captured.push(options)
+            yield { type: 'text-delta', text: '回退摘要' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+        }
+      },
+      async stream() { throw new Error('not used') },
+    }
+    const sessions = {
+      get(id: string) {
+        expect(id).toBe('live-session')
+        return {
+          deriveMessages: () => [
+            { role: 'user', content: [{ type: 'text', text: '回退消息一' }] },
+            { role: 'assistant', content: [{ type: 'text', text: '回退消息二' }] },
+          ],
+        }
+      },
+    }
+    const agentDefaultModel = { currentSelection: () => ({ provider: 'deepseek', model: 'chat' }) }
+    const host = createHost(null, { sessions, llm, agentDefaultModel })
+    const fiber = host.ctx.plugin({ name: 'host-test-derive-fallback', apply })
+    await settle()
+    const service = host.ctx.get('sessionLater') as any
+    await service.setLater('live-session', true, V)
+    expect(await service.summarize('live-session', V)).toEqual({ summary: '回退摘要' })
+    const prompt = captured[0].messages[0].content[0].text
+    expect(prompt).toContain('回退消息一')
+    expect(prompt).toContain('回退消息二')
+    await fiber.dispose()
+    await settle()
+  })
+
 })

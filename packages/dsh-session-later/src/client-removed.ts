@@ -219,6 +219,6 @@ export function RemovedSection(props: RemovedSectionProps): React.ReactNode {
       return h('li', { key: row.sessionId, className: 'dsl-row dsl-removed-row' }, line)
     }))
 
-  return h('section', { className: 'dsl-removed', 'aria-label': t('removedToggle') },
+  return h('section', { className: 'dsl-removed', 'aria-label': fill(t('removedToggle'), { count: rows.length }) },
     head, bulkBar, rowsUi)
 }

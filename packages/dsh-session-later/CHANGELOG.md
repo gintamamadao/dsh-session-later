@@ -7,7 +7,7 @@
 - 回收站批量操作：可多选后「恢复所选」或「永久删除所选」（永久删除需二次确认）；保留清空全部与逐条操作。
 - 面板拆分：新增 `client-widgets.ts`、`client-data-actions.ts`、`client-removed.ts`，`client-panel.ts` 从 1217 行降到 937 行，其余逻辑拆入三个新模块。
 - 常量集中：30 天、6 条、1200 字、300 字、5 MB 等由 `shared.ts` 常量经占位符填充到 UI 文案；测试计数不再写死在文档。
-- 测试与 CI：新增标签管理覆盖回收站、回收站批量操作、Client/Host descriptor 一致性测试；UI 测试的 40–120ms 固定等待改为事件循环 flush；CI 用 `npm pack --dry-run --json` 校验文件白名单。测试共 112 项。
+- 测试与 CI：新增标签管理覆盖回收站、回收站批量操作、Client/Host descriptor 一致性测试；UI 测试的 40–120ms 固定等待改为事件循环 flush；CI 用 `npm pack --dry-run --json` 校验文件白名单。测试共 115 项。
 - 本版本未改变 Remote / 存储契约（`HOST_API_VERSION` 仍为 4），0.6.0 用户只需刷新页面 / 重载插件即可使用新 UI。
 
 ## 0.6.0 — 2026-12-31

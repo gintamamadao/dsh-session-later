@@ -357,10 +357,10 @@ Host zod codec 同样校验 `version`/`items`/`tags`/`pinDisabled`/`api`；Clien
 | 文件 | 主要覆盖 |
 |---|---|
 | `test/store.test.ts`（32） | 损坏部分恢复与备份、未知版本拒绝、软删除 / 恢复 / 30 天清理、简介规范化与读写、导入合并 / 替换、回收站永久删除 / 清空、`planImport`、标签规范化 / 上限 / 去重、`setTags`/`renameTag`/`deleteTag` 原子性与幂等、并发串行、写失败保留旧状态、`pinDisabled`、关闭 / 重开 |
-| `test/host-service.test.ts`（10） | 真实 Cordis Host：激活、十一个方法、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery` |
+| `test/host-service.test.ts`（12） | 真实 Cordis Host：激活、十一个方法、标签 / 简介持久化、重启读取、已知版本部分恢复并备份、未知版本拒绝、前 6 条消息摘要生成、导入合并 / 替换、回收站删除、旧客户端版本拒绝、`getState().api` / `recovery` |
 | `test/view.test.ts`（16） | 排序、搜索、标签计数 / AND / 未加标签、归档 / 失效、各 phase、字段降级、相对时间 |
 | `test/client-store.test.ts`（18） | 队列、pending、失败回滚、刷新清错、`setPinDisabled` / `setTags` / `renameTag` / `deleteTag` / `setSummary` / `summarize` / `importState`（含替换模式）、`deleteRemoved` / `clearRemoved`、恢复提示关闭、导出状态 |
-| `test/client-apply.test.ts`（31） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、置顶开关与重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、Client/Host descriptor 一致性 |
+| `test/client-apply.test.ts`（32） | jsdom 加载真实 bundle：插槽 / 菜单、错误 / 空态、Host 握手、locale 回退、置顶开关与重试、标签编辑 / 联想 / 筛选 / 批量 / 管理 / 输入法、回收站标签管理、生成简介（首次确认）、简介编辑 / 清除、最近移出恢复 / 永久删除 / 清空 / 批量、行内撤销、恢复提示、导出 / 导入预览与合并 / 替换、Client/Host descriptor 一致性 |
 | `test/artifacts.test.ts`（5） | 包导出、bundle 仅 external `react`、11 个 descriptor、文件白名单、locale 元数据 |
 
 - 测试通过标准：全部 Vitest 通过（当前 6 个文件）。根目录 `pnpm test`、包内 `pnpm typecheck` / `pnpm test` 都先构建 `dist/`，避免测到旧产物。
