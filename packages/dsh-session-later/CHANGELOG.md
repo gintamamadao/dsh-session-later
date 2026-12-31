@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-31
+
+- 标签增强：编辑区新增已有标签联想（按输入过滤、点击添加）；新增「未加标签」筛选（与具体标签互斥）；支持多选批量添加标签（逐条原子写入、5 个上限预检、整批不执行并提示）与二次确认批量移出。
+- 新增标签全局管理：标签栏末尾「管理标签」可重命名或删除某个标签；新增 Remote `sessionLater/renameTag(from, to)`、`sessionLater/deleteTag(tag)`，Host 单次提交原子遍历所有条目（不区分大小写、重名合并去重、源不存在为 no-op）；Remote 总数 6 个。
+- 健壮性：Client 启动时探测 Host 是否具备全部 6 个 Remote 方法，缺失时显示「Host 服务版本过旧，请重载插件以更新 Host 服务」，不再等到逐次调用失败；Host 重载后自动恢复。置顶取消失败后，开关下方显示「仍有 N 个置顶未取消」与「重试取消置顶」按钮，无需反复开关。
+- 工程化：Client 拆分为 `client.ts`（入口/Remote/置顶策略）、`client-panel.ts`（面板与行组件）、`client-glyphs.ts`、`client-styles.ts`、`client-dict.ts`；包内 `pnpm test` 与 `test:watch` 自动先构建 `dist/`；新增 GitHub Actions CI（install、typecheck、build、test、`npm pack --dry-run`）；`engines.dsh` 收紧为 `^0.4.0-rc.2`（仅在 0.4.0-rc.2 实测）。
+- 测试增至 6 个测试文件 / 81 项：新增 `renameTag`/`deleteTag` 原子性与合并去重、Host 版本探测、标签联想、未加标签筛选、批量加标签/二次确认移出、管理标签重命名/删除、置顶重试等用例。
+- 更新 README、GUIDE、ARCHITECTURE、UPGRADE-CHECKLIST、AGENTS、locale 元数据与市场条目。
+
 ## 0.3.0 — 2026-12-31
 
 - 新增「标签」：可给每个「稍后」会话添加标签，用「稍后 + 标签」整理工作。每会话最多 5 个标签、每个 1–24 个字符；自动去首尾空白与开头 `#`、合并连续空白（NFC）、同一会话内不区分大小写去重并保留首次写法；非法输入与超限会提示且不保存。

@@ -257,6 +257,46 @@ describe('SessionLaterStore', () => {
     await store.close()
   })
 
+  it('renames and deletes a tag across all marked sessions atomically', async () => {
+    const { backend, store } = await openStore()
+    await store.setLater('a', true, 100)
+    await store.setLater('b', true, 200)
+    await store.setTags('a', ['工作', '等待'])
+    await store.setTags('b', ['工作', '个人'])
+    expect(await store.renameTag('工作', ' 项目 ')).toEqual({
+      version: 1,
+      items: [
+        { sessionId: 'b', markedAt: 200, tags: ['项目', '个人'] },
+        { sessionId: 'a', markedAt: 100, tags: ['项目', '等待'] },
+      ],
+    })
+    // Renaming onto an existing tag merges duplicates on that item.
+    expect(await store.renameTag('等待', '个人')).toEqual({
+      version: 1,
+      items: [
+        { sessionId: 'b', markedAt: 200, tags: ['项目', '个人'] },
+        { sessionId: 'a', markedAt: 100, tags: ['项目', '个人'] },
+      ],
+    })
+    // No-op submissions do not write.
+    const writes = backend.units[0].writeCount
+    await store.renameTag('项目', '项目')
+    await store.renameTag('missing', 'x')
+    await store.deleteTag('missing')
+    expect(backend.units[0].writeCount).toBe(writes)
+    expect(await store.deleteTag(' 个人 ')).toEqual({
+      version: 1,
+      items: [
+        { sessionId: 'b', markedAt: 200, tags: ['项目'] },
+        { sessionId: 'a', markedAt: 100, tags: ['项目'] },
+      ],
+    })
+    await expect(store.renameTag('', 'x')).rejects.toThrow(/标签/)
+    await expect(store.renameTag('工作', '')).rejects.toThrow(/标签/)
+    await expect(store.deleteTag('  ')).rejects.toThrow(/标签/)
+    await store.close()
+  })
+
   it('serializes concurrent writes and persists across reopen', async () => {
     const backend = new MemoryBackend()
     const store = await SessionLaterStore.open(backend)

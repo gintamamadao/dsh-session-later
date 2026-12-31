@@ -3,6 +3,7 @@ import {
   STORAGE_UNIT,
   emptyState,
   normalizeTagList,
+  normalizeTagText,
   normalizeState,
   sameTags,
   sameState,
@@ -159,6 +160,78 @@ export class SessionLaterStore {
           ...(normalized.length > 0 ? { tags: normalized } : {}),
         }
       })
+      return {
+        version: 1,
+        items,
+        ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+      }
+    })
+  }
+
+  /** Rename one tag across every marked Session (case-insensitive match). */
+  renameTag(from: unknown, to: unknown): Promise<LaterState> {
+    let oldTag: string
+    let newTag: string
+    try {
+      oldTag = normalizeTagText(from)
+      newTag = normalizeTagText(to)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    if (oldTag === newTag) return Promise.resolve(this.snapshot())
+    return this.commit((state) => {
+      const oldKey = oldTag.toLowerCase()
+      let changed = false
+      const items = state.items.map((item) => {
+        const tags = item.tags
+        if (tags === undefined || !tags.some((tag) => tag.toLowerCase() === oldKey)) return item
+        changed = true
+        const next: string[] = []
+        const seen = new Set<string>()
+        for (const tag of tags) {
+          const replacement = tag.toLowerCase() === oldKey ? newTag : tag
+          const key = replacement.toLowerCase()
+          if (seen.has(key)) continue
+          seen.add(key)
+          next.push(replacement)
+        }
+        return {
+          sessionId: item.sessionId,
+          markedAt: item.markedAt,
+          ...(next.length > 0 ? { tags: next } : {}),
+        }
+      })
+      if (!changed) return state
+      return {
+        version: 1,
+        items,
+        ...(state.pinDisabled === true ? { pinDisabled: true } : {}),
+      }
+    })
+  }
+
+  /** Remove one tag from every marked Session (case-insensitive match). */
+  deleteTag(tag: unknown): Promise<LaterState> {
+    let target: string
+    try {
+      target = normalizeTagText(tag)
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    const key = target.toLowerCase()
+    return this.commit((state) => {
+      let changed = false
+      const items = state.items.map((item) => {
+        if (item.tags === undefined || !item.tags.some((candidate) => candidate.toLowerCase() === key)) return item
+        changed = true
+        const next = item.tags.filter((candidate) => candidate.toLowerCase() !== key)
+        return {
+          sessionId: item.sessionId,
+          markedAt: item.markedAt,
+          ...(next.length > 0 ? { tags: next } : {}),
+        }
+      })
+      if (!changed) return state
       return {
         version: 1,
         items,

@@ -19,10 +19,17 @@ class FakeApi implements LaterApi {
     version: 1,
     items: [{ sessionId, markedAt: 1000, ...(tags.length > 0 ? { tags: [...tags] } : {}) }],
   })
+  renameTagImpl: (from: string, to: string) => Promise<unknown> = async (from, to) => ({
+    version: 1,
+    items: [{ sessionId: 'a', markedAt: 1000, tags: [to] }],
+  })
+  deleteTagImpl: (tag: string) => Promise<unknown> = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000 }] })
   getState() { this.calls.push('getState'); return this.getStateImpl() }
   setLater(sessionId: string, later: boolean) { this.calls.push(`setLater:${sessionId}:${later}`); return this.setLaterImpl(sessionId, later) }
   setPinDisabled(disabled: boolean) { this.calls.push(`setPinDisabled:${disabled}`); return this.setPinDisabledImpl(disabled) }
   setTags(sessionId: string, tags: readonly string[]) { this.calls.push(`setTags:${sessionId}:${tags.join(',')}`); return this.setTagsImpl(sessionId, tags) }
+  renameTag(from: string, to: string) { this.calls.push(`renameTag:${from}:${to}`); return this.renameTagImpl(from, to) }
+  deleteTag(tag: string) { this.calls.push(`deleteTag:${tag}`); return this.deleteTagImpl(tag) }
 }
 
 describe('LaterClientStore', () => {
@@ -236,6 +243,36 @@ describe('LaterClientStore', () => {
     expect(store.getSnapshot().items[0].tags).toEqual(['工作'])
     expect(store.getSnapshot().lastError).toBe('tag write failed')
     expect(notify).toHaveBeenCalledWith('tag write failed', false)
+  })
+
+  it('renames and deletes tags through the serial queue and reports failures', async () => {
+    const api = new FakeApi()
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000, tags: ['工作'] }] })
+    const store = new LaterClientStore()
+    store.attach(api)
+    await store.refresh()
+    expect(await store.renameTag('工作', '项目')).toBe(true)
+    expect(store.getSnapshot().items[0].tags).toEqual(['项目'])
+    expect(store.getSnapshot().tagPending).toBe(false)
+    expect(await store.deleteTag('项目')).toBe(true)
+    expect(store.getSnapshot().items[0].tags).toBeUndefined()
+    expect(api.calls).toEqual(['getState', 'renameTag:工作:项目', 'deleteTag:项目'])
+    // Invalid input and a missing Remote are rejected without a call.
+    expect(await store.renameTag('', 'x')).toBe(false)
+    expect(await store.deleteTag('')).toBe(false)
+    const detached = new LaterClientStore()
+    expect(await detached.renameTag('a', 'b')).toBe(false)
+    // A failure keeps the old state and reports through the notifier.
+    const notify = vi.fn()
+    const failing = new LaterClientStore(notify)
+    failing.attach(api)
+    api.getStateImpl = async () => ({ version: 1, items: [{ sessionId: 'a', markedAt: 1000, tags: ['工作'] }] })
+    await failing.refresh()
+    api.renameTagImpl = async () => { throw new Error('rename failed') }
+    expect(await failing.renameTag('工作', '项目')).toBe(false)
+    expect(failing.getSnapshot().items[0].tags).toEqual(['工作'])
+    expect(failing.getSnapshot().tagPending).toBe(false)
+    expect(notify).toHaveBeenCalledWith('rename failed', false)
   })
 
   it('unwraps typical error shapes', () => {

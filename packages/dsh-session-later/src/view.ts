@@ -181,10 +181,16 @@ export function collectTags(rows: readonly LaterRow[]): TagStat[] {
  * Search matches title, workspace or tag text. Selected tags are a case-insensitive
  * AND filter: every selected tag must be present on the row.
  */
-export function filterRows(rows: readonly LaterRow[], query: string, selectedTags: readonly string[] = []): LaterRow[] {
+export function filterRows(
+  rows: readonly LaterRow[],
+  query: string,
+  selectedTags: readonly string[] = [],
+  untaggedOnly = false,
+): LaterRow[] {
   const needle = query.trim().toLowerCase()
   const selected = [...new Set(selectedTags.map((tag) => tag.toLowerCase()))]
   return rows.filter((row) => {
+    if (untaggedOnly && row.tags.length > 0) return false
     if (selected.length > 0) {
       const keys = new Set(row.tags.map((tag) => tag.toLowerCase()))
       if (!selected.every((tag) => keys.has(tag))) return false

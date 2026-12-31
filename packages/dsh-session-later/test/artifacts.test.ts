@@ -20,7 +20,7 @@ describe('package and build artifacts', () => {
     expect(pkg.exports['./icon']).toBe('./icon.svg')
     expect(pkg.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(pkg.dsh.client.platform).toBe('web')
-    expect(pkg.engines.dsh).toContain('0.4.0-rc.1')
+    expect(pkg.engines.dsh).toContain('0.4.0-rc.2')
     for (const file of ['dist', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md', 'GUIDE.md', 'LICENSE', 'CHANGELOG.md', 'ARCHITECTURE.md', 'UPGRADE-CHECKLIST.md']) {
       expect(pkg.files).toContain(file)
     }
@@ -54,6 +54,8 @@ describe('package and build artifacts', () => {
       'dsh-session-later#sessionLater/setLater',
       'dsh-session-later#sessionLater/setPinDisabled',
       'dsh-session-later#sessionLater/setTags',
+      'dsh-session-later#sessionLater/renameTag',
+      'dsh-session-later#sessionLater/deleteTag',
     ])
     expect(descriptors[0].parameters).toEqual([])
     expect(descriptors[1].method).toBe('setLater')
@@ -62,6 +64,10 @@ describe('package and build artifacts', () => {
     expect(descriptors[2].parameters).toHaveLength(1)
     expect(descriptors[3].method).toBe('setTags')
     expect(descriptors[3].parameters).toHaveLength(2)
+    expect(descriptors[4].method).toBe('renameTag')
+    expect(descriptors[4].parameters).toHaveLength(2)
+    expect(descriptors[5].method).toBe('deleteTag')
+    expect(descriptors[5].parameters).toHaveLength(1)
   })
 
   it('exports a Host apply function for the bundle patch row', async () => {
@@ -72,6 +78,8 @@ describe('package and build artifacts', () => {
     expect(typeof host.SessionLaterService.prototype.setLater).toBe('function')
     expect(typeof host.SessionLaterService.prototype.setPinDisabled).toBe('function')
     expect(typeof host.SessionLaterService.prototype.setTags).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.renameTag).toBe('function')
+    expect(typeof host.SessionLaterService.prototype.deleteTag).toBe('function')
   })
 
   it('provides localized display metadata for both locales', async () => {

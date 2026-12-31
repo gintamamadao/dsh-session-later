@@ -191,3 +191,17 @@ describe('tags in the view model', () => {
     expect(copy.map((row) => row.sessionId)).toEqual(rows.map((row) => row.sessionId))
   })
 })
+
+describe('untagged filter', () => {
+  it('keeps only rows without tags and combines with search', () => {
+    const rows = buildRows([
+      { sessionId: 'a', markedAt: 1, tags: ['工作'] },
+      { sessionId: 'b', markedAt: 2 },
+      { sessionId: 'c', markedAt: 3, tags: [] },
+    ], sessions, workspaces, undefined)
+    expect(filterRows(rows, '', [], true).map((row) => row.sessionId).sort()).toEqual(['b', 'c'])
+    expect(filterRows(rows, '', ['工作'], true)).toEqual([])
+    expect(filterRows(rows, 'beta', [], true).map((row) => row.sessionId)).toEqual(['b'])
+    expect(filterRows(rows, '', [], false).map((row) => row.sessionId).sort()).toEqual(['a', 'b', 'c'])
+  })
+})

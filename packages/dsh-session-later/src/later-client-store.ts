@@ -9,6 +9,8 @@ export interface LaterClientSnapshot {
   readonly pinDisabled: boolean
   /** A setPinDisabled call is in flight. */
   readonly pinPending: boolean
+  /** A renameTag/deleteTag call is in flight. */
+  readonly tagPending: boolean
   /** Initial load failure; the panel offers a retry. */
   readonly error: string | null
   /** Last mutation failure; the panel shows a dismissible notice. */
@@ -21,6 +23,8 @@ export interface LaterApi {
   setLater(sessionId: string, later: boolean): Promise<unknown>
   setPinDisabled(disabled: boolean): Promise<unknown>
   setTags(sessionId: string, tags: readonly string[]): Promise<unknown>
+  renameTag(from: string, to: string): Promise<unknown>
+  deleteTag(tag: string): Promise<unknown>
 }
 
 export type LaterNotifier = (message: string, ok: boolean) => void
@@ -46,6 +50,7 @@ export class LaterClientStore {
     items: Object.freeze([]) as readonly LaterItem[],
     pinDisabled: false,
     pinPending: false,
+    tagPending: false,
     error: null,
     lastError: null,
     pending: new Set<string>() as ReadonlySet<string>,
@@ -164,6 +169,40 @@ export class LaterClientStore {
   clearError(): void {
     if (this.snapshot.lastError === null) return
     this.publish({ lastError: null })
+  }
+
+  private tagOperation(run: (api: LaterApi) => Promise<unknown>): Promise<boolean> {
+    if (this.api === null || this.snapshot.tagPending) return Promise.resolve(false)
+    const api = this.api
+    this.publish({ tagPending: true })
+    return this.enqueue(async () => {
+      try {
+        const state = normalizeState(await run(api))
+        this.accept(state, true)
+        this.onMutated()
+        return true
+      } catch (error) {
+        const message = errorMessage(error)
+        this.publish({ lastError: message })
+        this.notify(message, false)
+        return false
+      } finally {
+        this.publish({ tagPending: false })
+      }
+    })
+  }
+
+  /** Rename one tag in every marked Session. */
+  renameTag(from: string, to: string): Promise<boolean> {
+    if (typeof from !== 'string' || typeof to !== 'string') return Promise.resolve(false)
+    if (from.trim().length === 0 || to.trim().length === 0) return Promise.resolve(false)
+    return this.tagOperation((api) => api.renameTag(from, to))
+  }
+
+  /** Remove one tag from every marked Session. */
+  deleteTag(tag: string): Promise<boolean> {
+    if (typeof tag !== 'string' || tag.trim().length === 0) return Promise.resolve(false)
+    return this.tagOperation((api) => api.deleteTag(tag))
   }
 
   /** Replace one marked Session's tag list; resolves to whether the Host accepted it. */

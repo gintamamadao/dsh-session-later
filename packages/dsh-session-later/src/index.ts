@@ -39,6 +39,14 @@ export class SessionLaterService extends TypertRemoteService {
   setTags(sessionId: string, tags: string[]): Promise<LaterState> {
     return this.store.setTags(sessionId, tags)
   }
+
+  renameTag(from: string, to: string): Promise<LaterState> {
+    return this.store.renameTag(from, to)
+  }
+
+  deleteTag(tag: string): Promise<LaterState> {
+    return this.store.deleteTag(tag)
+  }
 }
 
 // Stage-3 decorators register instance initializers. Apply them to a lightweight
@@ -50,6 +58,8 @@ for (const [name, method] of [
   ['setLater', SessionLaterService.prototype.setLater],
   ['setPinDisabled', SessionLaterService.prototype.setPinDisabled],
   ['setTags', SessionLaterService.prototype.setTags],
+  ['renameTag', SessionLaterService.prototype.renameTag],
+  ['deleteTag', SessionLaterService.prototype.deleteTag],
 ] as const) {
   ;(Remote as any)(name)(method, {
     kind: 'method',

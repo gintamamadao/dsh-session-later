@@ -75,6 +75,25 @@ const remote = createTypertRemoteInfo({
       ],
       result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
     },
+    [`${REMOTE_NAMESPACE}/renameTag`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'renameTag',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('from', `${PACKAGE_NAME}#Tag`, stringSchema),
+        parameter('to', `${PACKAGE_NAME}#Tag`, stringSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
+    [`${REMOTE_NAMESPACE}/deleteTag`]: {
+      service: REMOTE_NAMESPACE,
+      method: 'deleteTag',
+      invocation: { kind: 'direct' },
+      parameters: [
+        parameter('tag', `${PACKAGE_NAME}#Tag`, stringSchema),
+      ],
+      result: codec(`${PACKAGE_NAME}#LaterState`, stateSchema),
+    },
   },
 } as any, z)
 
@@ -95,6 +114,8 @@ export const TYPERT = {
         { kind: 'method', name: 'setLater', signature: "@Remote('setLater') setLater(sessionId: string, later: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setPinDisabled', signature: "@Remote('setPinDisabled') setPinDisabled(disabled: boolean): Promise<LaterState>" },
         { kind: 'method', name: 'setTags', signature: "@Remote('setTags') setTags(sessionId: string, tags: string[]): Promise<LaterState>" },
+        { kind: 'method', name: 'renameTag', signature: "@Remote('renameTag') renameTag(from: string, to: string): Promise<LaterState>" },
+        { kind: 'method', name: 'deleteTag', signature: "@Remote('deleteTag') deleteTag(tag: string): Promise<LaterState>" },
       ],
       types: [
         {
@@ -108,6 +129,10 @@ export const TYPERT = {
         {
           name: 'Tags',
           declaration: 'export type Tags = string[]',
+        },
+        {
+          name: 'Tag',
+          declaration: 'export type Tag = string',
         },
       ],
     }],
