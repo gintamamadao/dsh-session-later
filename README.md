@@ -5,6 +5,7 @@ DeepSeek Harness（DSH）插件 **稍后 / Later**（`dsh-session-later`）的�
 - npm 包名：`dsh-session-later`
 - 插件目录：[`packages/dsh-session-later`](packages/dsh-session-later/README.md)
 - 详细说明：[`packages/dsh-session-later/README.md`](packages/dsh-session-later/README.md)
+- 使用指南与常见问题：[`packages/dsh-session-later/GUIDE.md`](packages/dsh-session-later/GUIDE.md)
 - 架构与 DSH 兼容性指南：[`packages/dsh-session-later/ARCHITECTURE.md`](packages/dsh-session-later/ARCHITECTURE.md)
 - 升级回归清单：[`packages/dsh-session-later/UPGRADE-CHECKLIST.md`](packages/dsh-session-later/UPGRADE-CHECKLIST.md)
 - 变更记录：[`packages/dsh-session-later/CHANGELOG.md`](packages/dsh-session-later/CHANGELOG.md)
@@ -31,6 +32,7 @@ dsh-session-later/
         ├── locale/       # 插件标题/描述（zh、en）
         ├── UPGRADE-CHECKLIST.md
         ├── ARCHITECTURE.md  # 设计不变量、失败模式、DSH 依赖与升级策略
+        ├── GUIDE.md         # 面向用户的使用指南、状态说明与常见问题
         ├── README.md
         └── CHANGELOG.md
 ```

@@ -7,7 +7,7 @@
 - 环境要求：Node.js 22+、pnpm 11
 - 升级前先记录：旧 DSH 版本 → 新 DSH 版本；插件版本 / 提交哈希；本机 profile 使用本地 `link:` 还是 npm 版本
 - 升级前建议先读 DSH 的升级说明，并保留上一个可用的插件版本，方便回退
-- 设计不变量、失败模式与完整 DSH 依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)；本清单用于逐项回归
+- 面向用户的操作步骤与常见问题见 [GUIDE.md](./GUIDE.md)；设计不变量、失败模式与完整 DSH 依赖契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)；本清单用于逐项回归
 
 ## 1. 自动检查（约 1 分钟）
 

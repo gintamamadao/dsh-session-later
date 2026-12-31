@@ -27,6 +27,7 @@
 - 图标使用自绘书签（未标记空心、已标记琥珀色实心），不要换回时钟——「自动化任务」已使用时钟，会重复；也不要直接复制第三方品牌素材。
 - 必须兼容 `packages/dsh-session-later/package.json` 中 `engines.dsh` 声明的 DSH 版本（当前 `^0.4.0-rc.1`，已在 0.4.0-rc.2 上实测）。DSH 升级后先跑完整测试，再按 `UPGRADE-CHECKLIST.md` 回归。
 - 保持 `locale/en.json`、`locale/zh.json`、`src/client.ts` 的 `DICT`、`README.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md` 与当前显示名、图标、用户可见行为一致；中英文案 key 必须一一对应。
+- 文档分工：`README.md` 是介绍与快速上手（保持简短）；`GUIDE.md` 是面向用户的使用指南与常见问题；`ARCHITECTURE.md` 记录设计不变量、失败模式与 DSH 依赖契约；`UPGRADE-CHECKLIST.md` 是升级回归清单；`CHANGELOG.md` 记录版本变化；本文件约束维护与发布。用户可见行为、文案或入口变化时同步 `README.md` 与 `GUIDE.md`；结构性、依赖或兼容性变化更新 `ARCHITECTURE.md` 与 `UPGRADE-CHECKLIST.md`。
 - 客户端健壮性约定：Host Remote 永远未挂载时 `apply` 必须在 `namespaceFiber.await()` 后检测 `remoteAttached` 并 `store.fail(...)`，不能停在 loading；`refresh()` 成功要清除 `lastError`；`sessionsLoaded` 仅当 `sessions.phase === 'ready'`（其它 phase 视为未知，不标失效）；locale 回退语言按 `ctx.locale.getLocale()/getSnapshot()` 的 `active` 选择（`zh*` → 中文，否则英文）；`phase === 'error'` 且列表为空时不显示空态/加载文案；菜单在 `phase !== 'ready'` 时返回 disabled 项；`pending` 期间菜单点击提示「正在更新…」；置顶策略安装失败/watcher 缺失要提示兼容性问题。修改这些路径时同步补 `test/client-apply.test.ts` / `test/client-store.test.ts` / `test/view.test.ts`。
 
 ## 开发与检查
@@ -72,7 +73,7 @@ pnpm test:later      # 仅构建并测试本插件
 ### 2. 版本、文档与文案
 
 - [ ] 修改 `packages/dsh-session-later/package.json` 的版本号，并同步 `packages/dsh-session-later/CHANGELOG.md`（日期、用户可见行为、数据/隐私变化）。
-- [ ] 同步 `packages/dsh-session-later/README.md` 的功能说明、用法、隐私与数据、已知限制、开发；行为变化时更新，不要只改代码。
+- [ ] 同步 `packages/dsh-session-later/README.md`（介绍、能力、快速上手、隐私与数据、已知限制）与 `GUIDE.md`（操作步骤、状态说明、常见问题）；行为变化时更新，不要只改代码。
 - [ ] 同步双语 UI：新增或修改的文案必须同时更新 `src/client.ts` 的 `DICT` 中文与英文字典（key 集合一致）；`locale/en.json`、`locale/zh.json` 的插件标题/描述同步更新，不能只改一边。
 - [ ] 检查旧行为的过期文案（README、CHANGELOG、升级清单、UI hint、locale 元数据、市场条目），确保与最终实现一致，特别是图标（书签）、按钮名（「标记为稍后」/「移出稍后」）、持久化位置与手动清除语义。
 - [ ] 涉及隐私边界、数据读取/保存对象或本地存储变化时，必须更新 README「隐私与数据」、locale 描述与 CHANGELOG。
@@ -95,7 +96,7 @@ git diff --check
 - [ ] TypeScript 严格检查通过（源码 `tsconfig.json` 与测试 `tsconfig.test.json`）。
 - [ ] 全部 Vitest 测试通过；存储/校验、Host 服务、状态队列、视图模型、真实 Client bundle 渲染与打包契约、失败/回退路径均有覆盖。
 - [ ] 构建成功；确认 `dist/index.js`、`dist/typert.js`、`dist/store.js`、`dist/shared.js`、`dist/view.js`、`dist/later-client-store.js`、`dist/client.js` 由最终代码重新生成（不要手改或提交 `dist/`）。
-- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包名、版本号与 tarball 文件清单：只允许 `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`LICENSE`、`CHANGELOG.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md`（以及 npm 固定包含的 `package.json`）。
+- [ ] 在 `packages/dsh-session-later/` 执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包名、版本号与 tarball 文件清单：只允许 `dist/`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`GUIDE.md`、`LICENSE`、`CHANGELOG.md`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST.md`（以及 npm 固定包含的 `package.json`）。
 - [ ] 确认 tarball 不含 `src/`、`test/`、`.local/`、`node_modules/`、缓存、日志、凭据、`.tgz`、绝对路径或其他本地文件；发布 `files` 白名单有变化时特别复核。
 - [ ] 确认最终改动的检查结果对应当前 HEAD；检查构建、测试或打包过程中没有留下未跟踪缓存/临时文件（例如 `.pnpm-store/`、`.tgz`）；发布前 `git status --short` 应为空。
 
@@ -131,7 +132,7 @@ git diff --check
 以下为发布命令、staged publishing 细节与市场条目的操作补充；发布前仍须逐项完成上一节清单。
 
 - 版本号在 `packages/dsh-session-later/package.json` 修改，并同步更新 `packages/dsh-session-later/CHANGELOG.md`。
-- 发布前在包目录执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包内只包含 `dist/`、`cordis.patch.yml`、`locale/`、`icon.svg`、`README`、`LICENSE`、`CHANGELOG`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST`。
+- 发布前在包目录执行 `npm pack --dry-run`（会触发 `prepack` 构建），确认包内只包含 `dist/`、`cordis.patch.yml`、`locale/`、`icon.svg`、`README`、`GUIDE`、`LICENSE`、`CHANGELOG`、`ARCHITECTURE.md`、`UPGRADE-CHECKLIST`。
 - npm 使用 staged publishing 作为标准发布流程，需要 npm CLI `>= 11.15.0`（`npm stage publish`）。本机 npm 较旧时可从包目录通过 `npx npm@11.15.0 ...` 临时执行；不要从 workspace 根发布私有包。
 
   ```bash
